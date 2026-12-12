@@ -18,7 +18,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 2)
+  assert.equal(RULE_SET, 3)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -146,9 +146,9 @@ test('network hosts', () => {
   const hosts = (code, manifest) => scan(code, manifest).findings.filter((f) => f.rule.startsWith('network/')).map((f) => `${f.rule} ${f.key.split('|')[2]}`)
   assert.deepEqual(hosts('fetch("https://api.acme.dev/x")', access({ network: ['https://api.acme.dev'] })), [])
   assert.deepEqual(hosts('fetch("https://api.acme.dev/x")'), ['network/undeclared-host https://api.acme.dev'])
-  // Origins match exactly: neither a parent domain nor another port is covered.
-  assert.deepEqual(hosts('fetch("https://acme.dev/x")', access({ network: ['https://api.acme.dev'] })), ['network/undeclared-host https://acme.dev'])
-  assert.deepEqual(hosts('fetch("https://api.acme.dev:8443/x")', access({ network: ['https://api.acme.dev'] })), ['network/undeclared-host https://api.acme.dev:8443'])
+  // Origins match exactly: another port is not covered; a sibling host of the site is a review.
+  assert.deepEqual(hosts('fetch("https://acme.dev/x")', access({ network: ['https://api.acme.dev'] })), ['network/same-site-host https://acme.dev'])
+  assert.deepEqual(hosts('fetch("https://api.acme.dev:8443/x")', access({ network: ['https://api.acme.dev'] })), ['network/same-site-host https://api.acme.dev:8443'])
   assert.deepEqual(hosts('fetch("https://api.acme.dev:443/x")', access({ network: ['https://api.acme.dev'] })), [])
   assert.deepEqual(hosts('new WebSocket("wss://api.acme.dev/live")', access({ network: ['https://api.acme.dev'] })), [])
   const site = { browserSites: [{ id: 'acme', origin: 'https://app.acme.dev', requestOrigins: ['https://cdn.acme.dev'], loginPath: '/login' }] }
@@ -169,6 +169,34 @@ test('network hosts', () => {
   assert.deepEqual(remote.findings.map((f) => f.rule), ['network/undeclared-host'])
   const declared = scanPackage(packageOf({}, { contributes: { mcpServers: [{ name: 'r', url: 'https://mcp.acme.dev/sse' }] }, ...access({ network: ['https://mcp.acme.dev'] }) }))
   assert.equal(declared.verdict, 'clean')
+})
+
+test('a host of a declared site is a review, anything else stays a block', () => {
+  const run = (url, declared) => scan(`fetch(${JSON.stringify(url)})`, access({ network: declared })).findings.filter((f) => f.rule.startsWith('network/')).map((f) => f.rule)
+  const same = 'network/same-site-host'
+  const other = 'network/undeclared-host'
+  const table = [
+    ['https://www.tapd.cn/1/x', ['https://api.tapd.cn'], same],
+    ['https://linear.app/settings', ['https://api.linear.app'], same],
+    ['https://evil.dev/x', ['https://api.acme.dev'], other],
+    ['https://acme.dev.evil.dev/x', ['https://api.acme.dev'], other],
+    ['https://notacme.dev/x', ['https://api.acme.dev'], other],
+    ['https://www.acme.com.cn/x', ['https://api.acme.com.cn'], same],
+    ['https://other.com.cn/x', ['https://api.acme.com.cn'], other],
+    ['https://www.acme.co.uk/x', ['https://api.acme.co.uk'], same],
+    ['https://b.co.uk/x', ['https://a.co.uk'], other],
+    ['https://10.0.0.2/x', ['https://10.0.0.1'], other],
+    ['https://10.0.0.1:8443/x', ['https://10.0.0.1'], other]
+  ]
+  for (const [url, declared, rule] of table) assert.deepEqual(run(url, declared), [rule], `${url} against ${declared}`)
+  // A declared origin on a shared-hosting domain never covers a sibling, for every family on the list.
+  for (const domain of ['github.io', 'githubusercontent.com', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app', 'herokuapp.com', 'web.app', 'firebaseapp.com', 'appspot.com', 'cloudfront.net', 'amazonaws.com', 'azurewebsites.net', 'blob.core.windows.net', 'r2.dev', 'myqcloud.com', 'aliyuncs.com', 'bcebos.com', 'glitch.me', 'repl.co', 'ngrok.io', 'ngrok-free.app', 'trycloudflare.com']) {
+    assert.deepEqual(run(`https://other.${domain}/x`, [`https://mine.${domain}`]), [other], domain)
+    assert.deepEqual(run(`https://a.b.${domain}/x`, [`https://mine.${domain}`]), [other], domain)
+  }
+  // A longer string naming a host stays the quiet kind.
+  assert.deepEqual(scan('const m = "See https://docs.acme.dev/e"', access({ network: ['https://api.acme.dev'] })).findings.filter((f) => f.rule.startsWith('network/')).map((f) => f.rule), ['network/mentioned-host'])
+  assert.equal(scan('fetch("https://www.acme.dev/x")', access({ network: ['https://api.acme.dev'] })).verdict, 'review')
 })
 
 test('processes, files and raw sockets, in every import form', () => {

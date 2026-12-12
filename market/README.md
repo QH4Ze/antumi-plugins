@@ -45,20 +45,22 @@
 
 ## 规则
 
-每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 2（第 2 版加入宿主调用与事件的范围检查，已列出的版本要按新规则集重新扫描）。
+每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 3（第 2 版加入宿主调用与事件的范围检查；第 3 版加入 `network/same-site-host`；已列出的版本要按新规则集重新扫描）。
 
 | 类别 | 规则 id（级别） | 检查什么 |
 | --- | --- | --- |
 | 包结构 | `package/path-escape`、`symlink`、`native-binary`、`executable-file`、`entry-missing`、`undeclared-code`、`contributed-path-missing`、`mcp-main-not-script`（block）；`markup-script`（review） | 路径不越界、无符号链接、无原生二进制/可执行文件（按扩展名和 ELF/Mach-O/PE 头判断，含 `.wasm`）；声明的入口和贡献的文件都在包内；没有 `entry` 的包除声明的 `mcpServers[].main` 外不含 JS；`mcpServers[].main` 是 agent 运行的脚本，算作代码：索引的 `code` 为 true，它必须是 `.js`/`.mjs`/`.cjs`，并和入口一样过下面所有代码规则（可读性、动态代码、网络、文件、进程、环境变量）。包超过 32 MiB、2048 个条目、或 ZIP 目录与内容不符时为无效包（退出码 2）。 |
 | 可读性 | `code/parse-error`、`minified`、`obfuscated`（block）；`encoded-blob`（review） | 每个 JS 都能解析；平均行长 > 200 且文件 ≥ 1 KiB，或超过一半字符在 1000 字符以上的长行；`_0x…` 标识符 ≥ 5 个；转义的 ASCII 字符占比 > 5%；几乎只由 `[]()!+` 写成；≥ 1024 字符的 base64 字符串字面量。真实插件的实测值是平均行长 36 到 41，转义 ASCII 占比不超过 0.6%。 |
 | 动态代码 | `dynamic/eval`、`function-constructor`、`vm`、`webassembly`、`process-binding`、`module-load`（block）；`import`、`require`（review） | `eval`、`new Function`、`vm` 模块、WebAssembly 编译、`process.binding`/`dlopen`、`Module._load`；参数不是字面量的 `import()`、`require()`（含 esbuild 的 `__require`）。 |
-| 网络 | `network/undeclared-host`、`plain-http`、`raw-socket`（block）；`mentioned-host`、`mentioned-plain-http`、`dynamic-host`（review） | 见下。 |
+| 网络 | `network/undeclared-host`、`plain-http`、`raw-socket`（block）；`same-site-host`、`mentioned-host`、`mentioned-plain-http`、`dynamic-host`（review） | 见下。 |
 | 进程与文件 | `process/undeclared`、`files/undeclared`（block） | 引入 `child_process`、`worker_threads`、`cluster` 需要非空 `access.processes`；引入 `fs`、`fs/promises` 需要非空 `access.files`。覆盖 `import`、`import()`、`require`、`__require`、`createRequire`、`process.getBuiltinModule`。 |
 | 环境变量 | `env/undeclared`、`env/dynamic-read`（block）；`env/runtime-variable`、`env/whole-object`（review） | 读取的 `process.env.NAME` 必须在 `env` 里；`process.env[x]` 为 block；展开、遍历或整体传递 `process.env` 为 review；`NODE_ENV`、`NO_COLOR`、`*_PROXY` 等常见运行时变量为 review。 |
 | 宿主调用与事件 | `host/scope-missing`、`events/scope-missing`、`access/backend-without-access`（block）；`host/dynamic-method`、`host/unknown-method`（review） | 插件的后台可以向 Antumi 要数据（任务、会话、代码改动等）。代码里每个宿主调用的方法，对应的范围都必须写在 `access.antumi` 里：扫描找出 `host.call('方法名', …)`（接收者叫 `host`，含 `context.host`）和存储的简写 `host.storage.get/set/delete/keys`，按 `host-methods.mjs` 里的「方法 → 范围」表核对。订阅的每个事件所需的范围同样必须在 `access.antumi` 里。声明了 `events`、`schedules` 或 `commands` 却完全没有 `access` 的插件被拦下，因为 Antumi 会拒绝它向宿主要的一切。方法名不是字符串字面量的调用为 `review`，表里没有的方法也是 `review`（可能是拼错，也可能是表该更新了）。 |
 | 与索引一致 | `index/mismatch`、`index/previous-mismatch`（block） | `--index-entry` 时，id、版本、`access`、`code`、`contributes` 必须与条目相同；`--previous` 的包必须是同一个插件。 |
 
 **网络规则的细节。** 从 AST 的字符串字面量和模板开头里取出 `http(s)://`、`ws(s)://` 地址。主机按「源」精确匹配 `access.network` 与 `browserSites` 的 `origin`/`requestOrigins`：不支持通配，子域名要单独列（`api.acme.dev` 不覆盖 `acme.dev`），显式端口要与声明相同（默认端口等价），`wss` 按 `https`、`ws` 按 `http` 对待。`localhost`、回环地址、`example.*` 等保留域名，以及标准标识用的地址（W3C、JSON Schema、WHATWG、IETF、MDN 等，及 `.dtd`/`.xsd` 路径）不检查。整个字符串就是一个地址时视为请求目标，未声明为 `block`；地址夹在一句话里（多见于依赖的报错或文档链接）只算 `review`，因为无法确定它是不是被请求。`https://${host}` 这类主机在运行时才拼出来的为 `review`，且这类插件（例如用户自填站点地址）无法在静态声明里列全；这类插件可在 `access` 里写 `networkFromSettings: true`，但代码里写死的主机仍须由 `access.network` 或 `browserSites` 覆盖。
+
+**同站点的主机。** 整串是地址、但主机不在声明里时，若它与某个已声明的源属于同一站点，报 `network/same-site-host`（review）而不是 block：多半是展示给用户的链接（如「创建令牌」页面），维护者要确认它没有被请求。同站点指可注册域相同：取最后两段，最后两段是 `com.cn`、`co.uk` 这类常见的二级后缀时取最后三段（表内只列了少数几个）。共享托管或用户内容的域名（`github.io`、`githubusercontent.com`、`pages.dev`、`amazonaws.com` 等，完整列表在 `scan.mjs`）下的子域名属于不同的人，永远不算同站点，所以已声明的 `mine.github.io` 不会放行 `other.github.io`；这张表宁可多拦。IP 地址从不算同站点。与其他 review 一样，上一版已有同样的发现时标为「已存在」，只有首次出现才需要人看。
 
 **宿主调用规则的细节。** `host-methods.mjs` 是一份从 Antumi 主仓库协议（`pluginHostMethods`、`PLUGIN_EVENT_SCOPES`）抄来的表，协议改了就要同步；文件开头写了怎么更新，`ANTUMI_REPO=<主仓库路径> npm test` 会把它和协议逐项对比，缺了或不一致时说明是哪一项。没有范围的方法（如 `storage.*`）仍要求有 `access`，因为没有访问清单的插件什么都得不到。包的清单里新增的声明（`settings`、`events`、`schedules`、`commands`、`menus`，以及指向插件命令的斜杠命令 `run`）按应用的格式检查，列在索引的 `contributes` 里。
 

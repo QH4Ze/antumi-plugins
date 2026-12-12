@@ -11,7 +11,8 @@ import { renderMarkdown } from './scan-report.mjs'
 
 // Bump when a rule is added, removed or changes what it flags; the index records it per version.
 // 2: the host methods and events a plugin uses must be covered by access.antumi.
-export const RULE_SET = 2
+// 3: a host of a declared site that the list does not name is a review, not a block.
+export const RULE_SET = 3
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -36,6 +37,7 @@ export const RULES = {
   'dynamic/import': ['review', 'import() with an argument that is not a string literal'],
   'dynamic/require': ['review', 'require() with an argument that is not a string literal'],
   'network/undeclared-host': ['block', 'A host the code talks to is not in access.network or browserSites'],
+  'network/same-site-host': ['review', 'A host of a declared site that access.network does not name, typically a link shown to the user: a maintainer should confirm it is not requested'],
   'network/mentioned-host': ['review', 'A host named inside a longer string is not declared'],
   'network/plain-http': ['block', 'A plain http:// or ws:// host other than localhost'],
   'network/mentioned-plain-http': ['review', 'A plain http:// host named inside a longer string'],
@@ -96,6 +98,31 @@ function covered(url, origins) {
     return [...origins].some((origin) => URL.canParse(origin) && new URL(origin).protocol === `${scheme}:` && new URL(origin).hostname === url.host)
   }
   return origins.has(originOf(url))
+}
+
+// Two-level public suffixes, so example.com.cn is one site and not "com.cn".
+const TWO_LEVEL_SUFFIXES = new Set(['com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'co.uk', 'org.uk', 'ac.uk', 'co.jp', 'or.jp', 'ne.jp', 'com.au', 'net.au', 'org.au', 'com.hk', 'com.tw', 'org.tw', 'co.kr', 'or.kr', 'com.br', 'com.sg', 'co.in', 'co.nz', 'com.mx', 'com.tr', 'co.za'])
+// Domains where subdomains belong to different people (hosting, user content, object storage), so
+// owning one subdomain says nothing about another. This list errs on the side of blocking: a
+// domain missing here lets a sibling host be reported as a review instead of a block.
+const SHARED_DOMAINS = new Set(['github.io', 'githubusercontent.com', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app', 'herokuapp.com', 'web.app', 'firebaseapp.com', 'appspot.com', 'cloudfront.net', 'amazonaws.com', 'azurewebsites.net', 'blob.core.windows.net', 'r2.dev', 'myqcloud.com', 'aliyuncs.com', 'bcebos.com', 'glitch.me', 'repl.co', 'ngrok.io', 'ngrok-free.app', 'trycloudflare.com'])
+
+// The site a host belongs to (its registrable domain), or null for an IP, a single label, or a
+// shared-hosting domain.
+export function siteOf(host) {
+  const name = host.toLowerCase().replace(/\.$/, '')
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(name) || name.includes(':') || name.startsWith('[')) return null
+  const labels = name.split('.')
+  if (labels.length < 2) return null
+  const site = labels.slice(-(TWO_LEVEL_SUFFIXES.has(labels.slice(-2).join('.')) ? 3 : 2)).join('.')
+  if (site.split('.').length < (TWO_LEVEL_SUFFIXES.has(labels.slice(-2).join('.')) ? 3 : 2)) return null
+  for (const shared of SHARED_DOMAINS) if (name === shared || name.endsWith(`.${shared}`)) return null
+  return site
+}
+
+function sameSiteAsDeclared(host, origins) {
+  const site = siteOf(host)
+  return site !== null && [...origins].some((origin) => URL.canParse(origin) && siteOf(new URL(origin).hostname) === site)
 }
 
 // Whether a URL is worth a finding at all, and as what.
@@ -209,7 +236,9 @@ function network(add, facts, origins, url, where) {
   const origin = originOf(url)
   facts.hosts.add(origin)
   if (url.scheme === 'http' || url.scheme === 'ws') return void add(url.own ? 'network/plain-http' : 'network/mentioned-plain-http', { ...where, detail: origin })
-  if (!covered(url, origins)) add(url.own ? 'network/undeclared-host' : 'network/mentioned-host', { ...where, detail: origin })
+  if (covered(url, origins)) return
+  const rule = !url.own ? 'network/mentioned-host' : url.port !== 'dynamic' && sameSiteAsDeclared(url.host, origins) ? 'network/same-site-host' : 'network/undeclared-host'
+  add(rule, { ...where, detail: origin })
 }
 
 function hasNativeMagic(data) {
