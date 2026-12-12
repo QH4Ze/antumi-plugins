@@ -1,6 +1,13 @@
 {
   "id": "antumi.linear",
-  "version": "0.6.0",
+  "version": "0.6.1",
+  "name": "Linear",
+  "description": "同步 Linear 工作项，按团队、项目和负责人筛选。",
+  "translations": {
+    "en": {
+      "description": "Sync Linear issues filtered by team, project and assignee."
+    }
+  },
   "engines": { "antumi": ">=0.15.11 <1.0.0" },
   "contributes": {
     "sources": [{
@@ -15,5 +22,13 @@
     }]
   },
   "entry": { "runtime": "node", "main": "main.mjs" },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://api.linear.app"
+    ],
+    "files": [],
+    "processes": []
+  },
   "env": ["ANTUMI_LINEAR_TOKEN"]
 }

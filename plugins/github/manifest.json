@@ -1,6 +1,13 @@
 {
   "id": "antumi.github",
-  "version": "1.5.0",
+  "version": "1.5.1",
+  "name": "GitHub",
+  "description": "同步 GitHub Issues，按搜索条件导入任务。",
+  "translations": {
+    "en": {
+      "description": "Sync GitHub Issues and import tasks using search filters."
+    }
+  },
   "engines": {
     "antumi": ">=0.20.0-beta.2 <1.0.0"
   },
@@ -37,6 +44,20 @@
   "entry": {
     "runtime": "node",
     "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://api.github.com",
+      "https://github.com",
+      "https://raw.githubusercontent.com",
+      "https://user-images.githubusercontent.com",
+      "https://private-user-images.githubusercontent.com",
+      "https://camo.githubusercontent.com",
+      "https://media.githubusercontent.com"
+    ],
+    "files": [],
+    "processes": []
   },
   "env": [
     "ANTUMI_GITHUB_TOKEN"

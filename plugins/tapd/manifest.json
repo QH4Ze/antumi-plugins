@@ -1,6 +1,13 @@
 {
   "id": "antumi.tapd",
-  "version": "0.6.0",
+  "version": "0.6.1",
+  "name": "TAPD",
+  "description": "用个人访问令牌同步 TAPD 项目的需求、缺陷或任务。",
+  "translations": {
+    "en": {
+      "description": "Sync TAPD stories, bugs or tasks with a personal access token."
+    }
+  },
   "engines": {
     "antumi": ">=0.15.11 <1.0.0"
   },
@@ -87,6 +94,14 @@
   "entry": {
     "runtime": "node",
     "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://api.tapd.cn"
+    ],
+    "files": [],
+    "processes": []
   },
   "env": [
     "ANTUMI_TAPD_TOKEN"

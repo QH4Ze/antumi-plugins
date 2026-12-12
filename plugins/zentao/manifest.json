@@ -1,6 +1,14 @@
 {
   "id": "antumi.zentao",
-  "version": "0.6.0",
+  "version": "0.6.1",
+  "name": "禅道",
+  "description": "同步禅道的任务、Bug 和需求（RESTful API v1）。",
+  "translations": {
+    "en": {
+      "name": "ZenTao",
+      "description": "Sync ZenTao tasks, bugs and stories using RESTful API v1."
+    }
+  },
   "engines": { "antumi": ">=0.15.11 <1.0.0" },
   "contributes": {
     "sources": [{
@@ -21,5 +29,12 @@
     }]
   },
   "entry": { "runtime": "node", "main": "main.mjs" },
+  "access": {
+    "antumi": [],
+    "network": [],
+    "networkFromSettings": true,
+    "files": [],
+    "processes": []
+  },
   "env": ["ANTUMI_ZENTAO_TOKEN"]
 }

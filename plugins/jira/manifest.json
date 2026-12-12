@@ -1,6 +1,13 @@
 {
   "id": "antumi.jira",
-  "version": "1.7.0",
+  "version": "1.7.1",
+  "name": "Jira",
+  "description": "通过 JQL 同步 Jira 工作项，导入详情和图片附件。",
+  "translations": {
+    "en": {
+      "description": "Sync Jira issues with JQL and import details and image attachments."
+    }
+  },
   "engines": {
     "antumi": ">=0.20.0-beta.2 <1.0.0"
   },
@@ -46,6 +53,15 @@
   "entry": {
     "runtime": "node",
     "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://api.atlassian.com"
+    ],
+    "networkFromSettings": true,
+    "files": [],
+    "processes": []
   },
   "env": [
     "ANTUMI_JIRA_EMAIL",

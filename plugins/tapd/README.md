@@ -46,4 +46,4 @@ npm ci
 npm run check --workspace antumi-plugin-tapd
 ```
 
-请求只发往 `https://api.tapd.cn`，不跟随重定向；令牌不出现在错误和日志里。stdout 专供 SDK 使用。
+接口请求只发往 `https://api.tapd.cn`，不跟随重定向；下载图片时例外：`api.tapd.cn` 给出一条带签名的临时地址，会按它（及最多 3 次 https 跳转）到 TAPD 的图片存储下载，不带令牌，那个主机无法事先列出。令牌不出现在错误和日志里。stdout 专供 SDK 使用。

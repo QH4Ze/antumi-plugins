@@ -1,6 +1,13 @@
 {
   "id": "antumi.gitlab",
-  "version": "0.1.1",
+  "version": "0.1.2",
+  "name": "GitLab",
+  "description": "同步 GitLab Issues，支持自建实例。",
+  "translations": {
+    "en": {
+      "description": "Sync GitLab issues, including self-hosted instances."
+    }
+  },
   "engines": {
     "antumi": ">=0.22.3 <1.0.0"
   },
@@ -177,6 +184,15 @@
   "entry": {
     "runtime": "node",
     "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://gitlab.com"
+    ],
+    "networkFromSettings": true,
+    "files": [],
+    "processes": []
   },
   "env": [
     "ANTUMI_GITLAB_TOKEN"

@@ -1,6 +1,14 @@
 {
   "id": "antumi.meegle",
-  "version": "0.5.0",
+  "version": "0.5.1",
+  "name": "飞书项目 / Meegle",
+  "description": "用 MCP Token 同步飞书项目或 Meegle 空间的工作项，按 MQL 条件筛选。",
+  "translations": {
+    "en": {
+      "name": "Feishu Project / Meegle",
+      "description": "Sync Feishu Project or Meegle work items with an MCP token, filtered by MQL."
+    }
+  },
   "engines": {
     "antumi": ">=0.20.0-beta.2 <1.0.0"
   },
@@ -112,6 +120,16 @@
   "entry": {
     "runtime": "node",
     "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://meegle.com",
+      "https://project.feishu.cn",
+      "https://project.larksuite.com"
+    ],
+    "files": [],
+    "processes": []
   },
   "env": [
     "ANTUMI_MEEGLE_TOKEN"

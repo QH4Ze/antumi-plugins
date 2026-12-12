@@ -1,6 +1,13 @@
 {
   "id": "antumi.cnb",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "name": "CNB",
+  "description": "同步腾讯 CNB 的 Issue，支持自建站点。",
+  "translations": {
+    "en": {
+      "description": "Sync Tencent CNB issues, including self-hosted sites."
+    }
+  },
   "engines": {
     "antumi": ">=0.22.3 <1.0.0"
   },
@@ -190,6 +197,16 @@
   "entry": {
     "runtime": "node",
     "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [
+      "https://api.cnb.cool",
+      "https://cnb.cool"
+    ],
+    "networkFromSettings": true,
+    "files": [],
+    "processes": []
   },
   "env": [
     "ANTUMI_CNB_TOKEN",
