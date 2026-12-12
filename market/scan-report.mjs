@@ -34,7 +34,7 @@ export function renderMarkdown(report) {
   out.push('### Access it asks for', '')
   for (const [key, title] of Object.entries(ACCESS_TITLES)) out.push(`- ${title}: ${list(report.access[key])}`)
   out.push('', '### Found in the code', '')
-  out.push(`- Hosts: ${list(report.detected.hosts)}`, `- Node modules: ${list(report.detected.modules)}`, `- Environment variables read: ${list(report.detected.env)}`, '')
+  out.push(`- Hosts: ${list(report.detected.hosts)}`, `- Node modules: ${list(report.detected.modules)}`, `- Environment variables read: ${list(report.detected.env)}`, `- Host methods called: ${list(report.detected.hostMethods)}`, `- Events subscribed: ${list(report.detected.events)}`, '')
 
   out.push('### Since the previous version', '')
   const prev = report.previous
@@ -44,7 +44,7 @@ export function renderMarkdown(report) {
     const added = Object.entries(prev.accessAdded).flatMap(([key, items]) => (items.length ? [`- New ${ACCESS_TITLES[key].toLowerCase()}: ${list(items)}`] : []))
     const removed = Object.entries(prev.accessRemoved).flatMap(([key, items]) => (items.length ? [`- Dropped ${ACCESS_TITLES[key].toLowerCase()}: ${list(items)}`] : []))
     out.push(...(added.length ? added : ['- No new access.']), ...removed)
-    out.push(`- New hosts in code: ${list(prev.newHosts)}`, `- New Node modules: ${list(prev.newModules)}`, `- New environment variables: ${list(prev.newEnv)}`)
+    out.push(`- New hosts in code: ${list(prev.newHosts)}`, `- New Node modules: ${list(prev.newModules)}`, `- New environment variables: ${list(prev.newEnv)}`, `- New host methods: ${list(prev.newHostMethods)}`, `- New events: ${list(prev.newEvents)}`)
     out.push(`- Files added: ${list(prev.filesAdded)}`, `- Files removed: ${list(prev.filesRemoved)}`, '')
   }
   return out.join('\n')

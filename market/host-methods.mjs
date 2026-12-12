@@ -1,0 +1,54 @@
+// What a plugin may ask of Antumi, copied from the main repository's protocol, which is the source of
+// truth: HOST_METHODS from `pluginHostMethods` in packages/protocol/src/plugin-host.ts and
+// plugin-host-records.ts (each method's `scope`), EVENT_SCOPES from `PLUGIN_EVENT_SCOPES` in
+// packages/protocol/src/plugin-events.ts. null: no scope is needed (but core still serves nothing to
+// a plugin with no `access` at all).
+//
+// To refresh after the protocol changes: in the main repository, run a tsx script that imports
+// pluginHostMethods and PLUGIN_EVENT_SCOPES from packages/protocol/src/index and prints one
+// `'method': 'scope'` line per entry, then paste the lines below. `ANTUMI_REPO=<path to the main
+// repository> npm test` checks this file against the protocol and says what is missing or wrong.
+
+export const HOST_METHODS = {
+  'storage.get': null,
+  'storage.set': null,
+  'storage.delete': null,
+  'storage.keys': null,
+  'tasks.list': 'tasks:read',
+  'tasks.get': 'tasks:read',
+  'tasks.create': 'tasks:write',
+  'tasks.start': 'tasks:write',
+  'tasks.complete': 'tasks:write',
+  'conversations.list': 'conversations:read',
+  'conversations.get': 'conversations:read',
+  'conversations.items': 'conversations:content',
+  'conversations.create': 'conversations:send',
+  'conversations.send': 'conversations:send',
+  'workspace.changes': 'workspace:read',
+  'workspace.diff': 'workspace:read',
+  'workspace.pullRequest': 'workspace:read',
+  'sources.inbox': 'sources:read',
+  'sources.item': 'sources:read',
+  'agents.list': 'agents:read',
+  'usage.summary': 'usage:read',
+  'routines.run': 'routines:run',
+  'model.ask': 'model:quick',
+  'notify': 'notify'
+}
+
+export const EVENT_SCOPES = {
+  'task.created': 'tasks:read',
+  'task.deleted': 'tasks:read',
+  'task.statusChanged': 'tasks:read',
+  'conversation.created': 'conversations:read',
+  'conversation.archived': 'conversations:read',
+  'turn.ended': 'conversations:read',
+  'request.waiting': 'conversations:read',
+  'pullRequest.changed': 'workspace:read',
+  'source.itemArrived': 'sources:read',
+  'source.commentArrived': 'sources:read',
+  'quota.alert': 'usage:read',
+  'plugin.installed': null,
+  'plugin.updated': null,
+  'plugin.uninstalling': null
+}

@@ -5,11 +5,13 @@ import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { accessItems, contributedPaths, contributionKinds, declaredOrigins, hasCode, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { BACKEND_KINDS, accessItems, contributedPaths, contributionKinds, declaredOrigins, hasCode, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { EVENT_SCOPES, HOST_METHODS } from './host-methods.mjs'
 import { renderMarkdown } from './scan-report.mjs'
 
 // Bump when a rule is added, removed or changes what it flags; the index records it per version.
-export const RULE_SET = 1
+// 2: the host methods and events a plugin uses must be covered by access.antumi.
+export const RULE_SET = 2
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -45,6 +47,11 @@ export const RULES = {
   'env/runtime-variable': ['review', 'Reads a common runtime variable the manifest does not list'],
   'env/dynamic-read': ['block', 'Reads process.env with a name computed at run time'],
   'env/whole-object': ['review', 'Uses process.env as a whole: spread, iteration, aliasing or passing it on'],
+  'host/scope-missing': ['block', 'The code calls a host method whose scope access.antumi does not list (or the plugin has no access at all)'],
+  'host/dynamic-method': ['review', 'A host call whose method is not a string literal, so its scope cannot be checked'],
+  'host/unknown-method': ['review', 'A host method this scan does not know: a typo, one Antumi does not have, or one newer than the scan table'],
+  'events/scope-missing': ['block', 'A subscribed event needs a scope that access.antumi does not list'],
+  'access/backend-without-access': ['block', 'Declares events, schedules or commands but has no access, so Antumi would refuse everything it asks for'],
   'index/mismatch': ['block', 'The manifest does not match the index entry'],
   'index/previous-mismatch': ['block', 'The previous package is another plugin']
 }
@@ -141,7 +148,8 @@ function analyze(bytes) {
   const scripts = new Map([...contents].filter(([name]) => SCRIPT.test(name)))
   const parsed = parseScripts(scripts)
   const origins = declaredOrigins(manifest)
-  const facts = { hosts: new Set(), modules: new Set(), env: new Set() }
+  const facts = { hosts: new Set(), modules: new Set(), env: new Set(), hostMethods: new Set(), events: new Set(manifest.contributes.events ?? []) }
+  const granted = (scope) => manifest.hasAccess && (scope === null || manifest.access.antumi.some((grant) => grant.scope === scope))
   for (const [file, { file: tree, text, errors }] of parsed) {
     const first = errors[0]
     if (first) add('code/parse-error', { file, line: lineAt(text, first.pos), excerpt: first.text })
@@ -170,7 +178,23 @@ function analyze(bytes) {
       }
     }
     for (const u of code.urls) network(add, facts, origins, u, { file, line: u.line, excerpt: u.excerpt })
+    for (const h of code.hostCalls) {
+      const where = { file, line: h.line }
+      if (h.method === null) add('host/dynamic-method', { ...where, excerpt: h.excerpt, detail: 'dynamic' })
+      else if (!Object.hasOwn(HOST_METHODS, h.method)) { if (h.via === 'host') add('host/unknown-method', { ...where, excerpt: h.excerpt, detail: h.method }) }
+      else {
+        facts.hostMethods.add(h.method)
+        const scope = HOST_METHODS[h.method]
+        if (!granted(scope)) add('host/scope-missing', { ...where, excerpt: `${h.method} needs ${scope ?? 'an access list'}: ${h.excerpt}`, detail: h.method })
+      }
+    }
   }
+  for (const event of manifest.contributes.events ?? []) {
+    const scope = EVENT_SCOPES[event]
+    if (scope && !granted(scope)) add('events/scope-missing', { file: 'manifest.json', excerpt: `${event} needs ${scope}`, detail: event })
+  }
+  const backend = BACKEND_KINDS.filter((kind) => manifest.contributes[kind]?.length)
+  if (backend.length && !manifest.hasAccess) add('access/backend-without-access', { file: 'manifest.json', excerpt: `declares ${backend.join(', ')}`, detail: backend.join(',') })
   for (const server of manifest.contributes.mcpServers ?? []) {
     if (!server.url) continue
     const u = new URL(server.url)
@@ -245,7 +269,7 @@ export function scanPackage(bytes, { previous, indexEntry } = {}) {
     // The part of an index entry that comes from the package itself.
     indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest) },
     access: accessItems(current.manifest),
-    detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env) },
+    detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env), hostMethods: sorted(current.facts.hostMethods), events: sorted(current.facts.events) },
     previous: comparison ?? null,
     findings
   }
@@ -276,6 +300,8 @@ function compare(before, after) {
     newHosts: diff(after.facts.hosts, before.facts.hosts),
     newModules,
     newEnv: diff(after.facts.env, before.facts.env),
+    newHostMethods: diff(after.facts.hostMethods, before.facts.hostMethods),
+    newEvents: diff(after.facts.events, before.facts.events),
     filesAdded: diff(files(after), files(before)),
     filesRemoved: diff(files(before), files(after)),
     accessWidened: Object.values(widening).some(Boolean) || newModules.some(capability)

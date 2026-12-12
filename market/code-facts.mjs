@@ -21,6 +21,26 @@ function calleeName(call) {
   return callee.kind === K.Identifier ? callee.text : undefined
 }
 
+// `host` as the SDK hands it over: a variable or property of that name (context.host, a destructured host).
+function isHostReference(node) {
+  const target = unwrap(node)
+  return (target.kind === K.Identifier && target.text === 'host') || (target.kind === K.PropertyAccessExpression && target.name.text === 'host')
+}
+
+const HOST_STORAGE_METHODS = new Set(['get', 'set', 'delete', 'keys'])
+// A call that reaches Antumi's host: host.call('tasks.get', …) with the method as a string literal
+// (method), anything else for it (dynamic), or the storage shortcut host.storage.get(…). A literal
+// passed to some other `.call` is reported as via 'other', and counts only when it names a real method.
+function hostCall(callee, first) {
+  if (callee.kind !== K.PropertyAccessExpression) return null
+  const member = callee.name.text
+  const receiver = unwrap(callee.expression)
+  if (member === 'call' && isHostReference(receiver)) return first && isStringLike(first) ? { method: first.text, via: 'host' } : { method: null, via: 'host' }
+  if (HOST_STORAGE_METHODS.has(member) && receiver.kind === K.PropertyAccessExpression && receiver.name.text === 'storage' && isHostReference(receiver.expression)) return { method: `storage.${member}`, via: 'host' }
+  if (member === 'call' && first && isStringLike(first)) return { method: first.text, via: 'other' }
+  return null
+}
+
 function isProcessEnv(node) {
   return node.kind === K.PropertyAccessExpression && node.name.text === 'env' && node.expression.kind === K.Identifier && node.expression.text === 'process'
 }
@@ -65,7 +85,7 @@ export function analyzeSource(file, text) {
     return { line: lineOf(start), excerpt: text.slice(start, Math.min(node.end, start + 120)).replace(/\s+/g, ' ').trim() }
   }
 
-  const facts = { modules: [], dynamic: [], urls: [], env: [], longStrings: 0, longestBlob: 0 }
+  const facts = { modules: [], dynamic: [], urls: [], env: [], hostCalls: [], longStrings: 0, longestBlob: 0 }
   const module = (node, specifier, how) => facts.modules.push({ module: specifier.replace(/^node:/, ''), how, ...where(node) })
   const dynamic = (rule, node) => facts.dynamic.push({ rule, ...where(node) })
   const environment = (node, name, kind) => facts.env.push({ name, kind, ...where(node) })
@@ -101,6 +121,8 @@ export function analyzeSource(file, text) {
           else if (target === 'WebAssembly' && WASM_CALLS.has(member)) dynamic('dynamic/webassembly', node)
           else if (member === '_load' && /^(module|Module)$/.test(target)) dynamic('dynamic/module-load', node)
         }
+        const hosted = hostCall(callee, first)
+        if (hosted) facts.hostCalls.push({ ...hosted, ...where(node) })
         break
       }
       case K.NewExpression: {

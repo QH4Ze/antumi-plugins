@@ -19,7 +19,7 @@
   "tag": "demo-v1.0.0", "version": "1.0.0", "asset": "antumi-plugin-demo-1.0.0.zip", "sha256": "…",
   "code": true, "contributes": ["sources"],
   "access": { "antumi": [], "network": ["https://api.acme.dev"], "files": [], "processes": [] },
-  "scanned": { "at": "2026-12-12", "rules": 1 } }
+  "scanned": { "at": "2026-12-12", "rules": 2 } }
 ```
 
 `author` 必须是仓库所有者；`antumi.` 开头的 id 只属于 `flyhero/antumi-plugins`；`tag` 是 `tagPrefix + version`（没有前缀时为 `version` 或 `v` + `version`）；资产名是 `<名称>-<version>.zip`；`access` 和 `contributes` 必须与包内 `manifest.json` 一致。`node market/index.mjs` 校验整个索引。
@@ -45,7 +45,7 @@
 
 ## 规则
 
-每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增。
+每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 2（第 2 版加入宿主调用与事件的范围检查，已列出的版本要按新规则集重新扫描）。
 
 | 类别 | 规则 id（级别） | 检查什么 |
 | --- | --- | --- |
@@ -55,17 +55,21 @@
 | 网络 | `network/undeclared-host`、`plain-http`、`raw-socket`（block）；`mentioned-host`、`mentioned-plain-http`、`dynamic-host`（review） | 见下。 |
 | 进程与文件 | `process/undeclared`、`files/undeclared`（block） | 引入 `child_process`、`worker_threads`、`cluster` 需要非空 `access.processes`；引入 `fs`、`fs/promises` 需要非空 `access.files`。覆盖 `import`、`import()`、`require`、`__require`、`createRequire`、`process.getBuiltinModule`。 |
 | 环境变量 | `env/undeclared`、`env/dynamic-read`（block）；`env/runtime-variable`、`env/whole-object`（review） | 读取的 `process.env.NAME` 必须在 `env` 里；`process.env[x]` 为 block；展开、遍历或整体传递 `process.env` 为 review；`NODE_ENV`、`NO_COLOR`、`*_PROXY` 等常见运行时变量为 review。 |
+| 宿主调用与事件 | `host/scope-missing`、`events/scope-missing`、`access/backend-without-access`（block）；`host/dynamic-method`、`host/unknown-method`（review） | 插件的后台可以向 Antumi 要数据（任务、会话、代码改动等）。代码里每个宿主调用的方法，对应的范围都必须写在 `access.antumi` 里：扫描找出 `host.call('方法名', …)`（接收者叫 `host`，含 `context.host`）和存储的简写 `host.storage.get/set/delete/keys`，按 `host-methods.mjs` 里的「方法 → 范围」表核对。订阅的每个事件所需的范围同样必须在 `access.antumi` 里。声明了 `events`、`schedules` 或 `commands` 却完全没有 `access` 的插件被拦下，因为 Antumi 会拒绝它向宿主要的一切。方法名不是字符串字面量的调用为 `review`，表里没有的方法也是 `review`（可能是拼错，也可能是表该更新了）。 |
 | 与索引一致 | `index/mismatch`、`index/previous-mismatch`（block） | `--index-entry` 时，id、版本、`access`、`code`、`contributes` 必须与条目相同；`--previous` 的包必须是同一个插件。 |
 
 **网络规则的细节。** 从 AST 的字符串字面量和模板开头里取出 `http(s)://`、`ws(s)://` 地址。主机按「源」精确匹配 `access.network` 与 `browserSites` 的 `origin`/`requestOrigins`：不支持通配，子域名要单独列（`api.acme.dev` 不覆盖 `acme.dev`），显式端口要与声明相同（默认端口等价），`wss` 按 `https`、`ws` 按 `http` 对待。`localhost`、回环地址、`example.*` 等保留域名，以及标准标识用的地址（W3C、JSON Schema、WHATWG、IETF、MDN 等，及 `.dtd`/`.xsd` 路径）不检查。整个字符串就是一个地址时视为请求目标，未声明为 `block`；地址夹在一句话里（多见于依赖的报错或文档链接）只算 `review`，因为无法确定它是不是被请求。`https://${host}` 这类主机在运行时才拼出来的为 `review`，且这类插件（例如用户自填站点地址）无法在静态声明里列全；这类插件可在 `access` 里写 `networkFromSettings: true`，但代码里写死的主机仍须由 `access.network` 或 `browserSites` 覆盖。
 
-**与上一版对比。** 带 `--previous` 时，报告列出新增的访问项、主机、Node 内置模块、环境变量、增删的文件，并在 JSON 里设置 `accessWidened`。上一版里已有的 `review` 发现标为「已存在」，不再要求人看。
+**宿主调用规则的细节。** `host-methods.mjs` 是一份从 Antumi 主仓库协议（`pluginHostMethods`、`PLUGIN_EVENT_SCOPES`）抄来的表，协议改了就要同步；文件开头写了怎么更新，`ANTUMI_REPO=<主仓库路径> npm test` 会把它和协议逐项对比，缺了或不一致时说明是哪一项。没有范围的方法（如 `storage.*`）仍要求有 `access`，因为没有访问清单的插件什么都得不到。包的清单里新增的声明（`settings`、`events`、`schedules`、`commands`、`menus`，以及指向插件命令的斜杠命令 `run`）按应用的格式检查，列在索引的 `contributes` 里。
+
+**与上一版对比。** 带 `--previous` 时，报告列出新增的访问项、主机、Node 内置模块、环境变量、宿主方法和事件、增删的文件，并在 JSON 里设置 `accessWidened`。上一版里已有的 `review` 发现标为「已存在」，不再要求人看。
 
 ## 局限
 
 - 这是静态扫描：只看打包后的单个文件里写得出来的东西。拆开拼接的字符串（如 `"ht" + "tps://"`）、间接取到的 `eval`、运行时下载代码、读取别的文件再执行，都可能绕过，故意规避的人总能做到。
 - 页面 HTML、技能和提示词的文本内容不在检查范围；`<script>` 只报 `review`。
 - `process.env` 经别名或经 SDK 的函数参数读取时，看不到具体变量名。
+- 宿主方法名在运行时才拼出来的调用，只能报 `review`，看不到它要的是哪个范围；把 `host` 赋给别的变量名后再 `.call('字面量')` 也只在字面量恰好是已知方法时才看得到。
 - 扫描抬高门槛、留下记录，并让每次访问范围的变化被人看到。
 
 ## 标记有问题的版本
