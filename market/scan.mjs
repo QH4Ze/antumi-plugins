@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { accessItems, contributedPaths, contributionKinds, declaredOrigins, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { accessItems, contributedPaths, contributionKinds, declaredOrigins, hasCode, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
 import { renderMarkdown } from './scan-report.mjs'
 
 // Bump when a rule is added, removed or changes what it flags; the index records it per version.
@@ -17,6 +17,7 @@ export const RULES = {
   'package/native-binary': ['block', 'A native binary, library or WebAssembly module'],
   'package/executable-file': ['block', 'An executable or shell script file'],
   'package/entry-missing': ['block', 'The declared entry file is not in the package'],
+  'package/mcp-main-not-script': ['block', 'An MCP server script that is not a .js, .mjs or .cjs file, so it would run unscanned'],
   'package/undeclared-code': ['block', 'JavaScript in a package that declares no entry and no MCP server for it'],
   'package/contributed-path-missing': ['block', 'A path the manifest contributes is not in the package'],
   'package/markup-script': ['review', 'A page or image holds a <script> that this scan does not read'],
@@ -128,6 +129,8 @@ function analyze(bytes) {
   }
   if (manifest.entry && !names.has(manifest.entry.main)) add('package/entry-missing', { file: manifest.entry.main })
   for (const path of contributedPaths(manifest)) if (!names.has(path)) add('package/contributed-path-missing', { file: path })
+  // Antumi runs an MCP script on Node, and only a .js/.mjs/.cjs file is read by the code rules below.
+  for (const main of mcpMains(manifest)) if (!SCRIPT.test(main)) add('package/mcp-main-not-script', { file: main })
   const allowedScripts = new Set([...(manifest.entry ? [manifest.entry.main] : []), ...mcpMains(manifest)])
   if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name)) add('package/undeclared-code', { file: name })
   for (const [name, data] of contents) {
@@ -206,7 +209,7 @@ const sorted = (set) => [...set].sort()
 
 function compareWithIndex(manifest, entry, add) {
   const wanted = { id: entry.id, version: entry.version, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
-  const actual = { id: manifest.id, version: manifest.version, code: !!manifest.entry, contributes: contributionKinds(manifest), access: indexAccess(manifest) }
+  const actual = { id: manifest.id, version: manifest.version, code: hasCode(manifest), contributes: contributionKinds(manifest), access: indexAccess(manifest) }
   for (const key of Object.keys(wanted)) {
     if (JSON.stringify(wanted[key]) !== JSON.stringify(actual[key])) add('index/mismatch', { file: 'manifest.json', excerpt: `${key}: manifest ${JSON.stringify(actual[key])}, index ${JSON.stringify(wanted[key])}`, detail: key })
   }
@@ -238,9 +241,9 @@ export function scanPackage(bytes, { previous, indexEntry } = {}) {
     verdict: blocking.length ? 'blocked' : review.length ? 'review' : 'clean',
     accessWidened: comparison?.accessWidened ?? false,
     summary: { block: blocking.length, review: review.length, knownReview: findings.filter((f) => f.severity === 'review' && f.known).length },
-    package: { id: current.manifest.id, version: current.manifest.version, name: current.manifest.name ?? null, code: !!current.manifest.entry, contributes: contributionKinds(current.manifest), files: current.archive.entries.filter((e) => !e.directory).length, bytes: bytes.length, sha256: current.sha256 },
+    package: { id: current.manifest.id, version: current.manifest.version, name: current.manifest.name ?? null, code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), files: current.archive.entries.filter((e) => !e.directory).length, bytes: bytes.length, sha256: current.sha256 },
     // The part of an index entry that comes from the package itself.
-    indexEntry: { code: !!current.manifest.entry, contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest) },
+    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest) },
     access: accessItems(current.manifest),
     detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env) },
     previous: comparison ?? null,

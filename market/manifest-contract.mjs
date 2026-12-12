@@ -110,6 +110,9 @@ export function contributedPaths(manifest) {
 
 export const mcpMains = (manifest) => (manifest.contributes.mcpServers ?? []).filter((i) => i.main).map((i) => i.main)
 
+// The index's `code`, as the app defines it: a backend, or a script an agent runs (an MCP server's main).
+export const hasCode = (manifest) => Boolean(manifest.entry) || mcpMains(manifest).length > 0
+
 // Origins the manifest as a whole lets the plugin talk to.
 export function declaredOrigins(manifest) {
   const origins = new Set(manifest.access.network)

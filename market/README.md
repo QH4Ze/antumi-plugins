@@ -49,7 +49,7 @@
 
 | 类别 | 规则 id（级别） | 检查什么 |
 | --- | --- | --- |
-| 包结构 | `package/path-escape`、`symlink`、`native-binary`、`executable-file`、`entry-missing`、`undeclared-code`、`contributed-path-missing`（block）；`markup-script`（review） | 路径不越界、无符号链接、无原生二进制/可执行文件（按扩展名和 ELF/Mach-O/PE 头判断，含 `.wasm`）；声明的入口和贡献的文件都在包内；没有 `entry` 的包不含 JS（`mcpServers[].main` 除外）。包超过 32 MiB、2048 个条目、或 ZIP 目录与内容不符时为无效包（退出码 2）。 |
+| 包结构 | `package/path-escape`、`symlink`、`native-binary`、`executable-file`、`entry-missing`、`undeclared-code`、`contributed-path-missing`、`mcp-main-not-script`（block）；`markup-script`（review） | 路径不越界、无符号链接、无原生二进制/可执行文件（按扩展名和 ELF/Mach-O/PE 头判断，含 `.wasm`）；声明的入口和贡献的文件都在包内；没有 `entry` 的包除声明的 `mcpServers[].main` 外不含 JS；`mcpServers[].main` 是 agent 运行的脚本，算作代码：索引的 `code` 为 true，它必须是 `.js`/`.mjs`/`.cjs`，并和入口一样过下面所有代码规则（可读性、动态代码、网络、文件、进程、环境变量）。包超过 32 MiB、2048 个条目、或 ZIP 目录与内容不符时为无效包（退出码 2）。 |
 | 可读性 | `code/parse-error`、`minified`、`obfuscated`（block）；`encoded-blob`（review） | 每个 JS 都能解析；平均行长 > 200 且文件 ≥ 1 KiB，或超过一半字符在 1000 字符以上的长行；`_0x…` 标识符 ≥ 5 个；转义的 ASCII 字符占比 > 5%；几乎只由 `[]()!+` 写成；≥ 1024 字符的 base64 字符串字面量。真实插件的实测值是平均行长 36 到 41，转义 ASCII 占比不超过 0.6%。 |
 | 动态代码 | `dynamic/eval`、`function-constructor`、`vm`、`webassembly`、`process-binding`、`module-load`（block）；`import`、`require`（review） | `eval`、`new Function`、`vm` 模块、WebAssembly 编译、`process.binding`/`dlopen`、`Module._load`；参数不是字面量的 `import()`、`require()`（含 esbuild 的 `__require`）。 |
 | 网络 | `network/undeclared-host`、`plain-http`、`raw-socket`（block）；`mentioned-host`、`mentioned-plain-http`、`dynamic-host`（review） | 见下。 |

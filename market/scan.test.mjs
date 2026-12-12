@@ -36,6 +36,24 @@ test('a clean code plugin and a clean data pack pass', () => {
   assert.equal(pack.package.code, false)
 })
 
+test('an MCP script counts as code and is read by every code rule', () => {
+  const mcp = (code, manifest = {}, name = 'srv.mjs') => scanPackage(packageOf({ 'skills/a.md': 'x', [name]: code }, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }], mcpServers: [{ name: 's', main: name }] }, ...manifest }))
+  const clean = mcp('export const ready = true\n')
+  assert.equal(clean.verdict, 'clean')
+  assert.equal(clean.package.code, true)
+  assert.equal(clean.indexEntry.code, true)
+  assert.deepEqual(rulesOf(mcp('eval(x)')), ['dynamic/eval'])
+  assert.deepEqual(rulesOf(mcp('fetch("https://api.acme.dev/x")')), ['network/undeclared-host'])
+  assert.deepEqual(rulesOf(mcp('import cp from "node:child_process"')), ['process/undeclared'])
+  assert.deepEqual(rulesOf(mcp('import fs from "node:fs"')), ['files/undeclared'])
+  assert.deepEqual(rulesOf(mcp('const t = process.env.ACME_TOKEN')), ['env/undeclared'])
+  // A script the code rules would not read is refused rather than run unscanned.
+  assert.deepEqual(rulesOf(mcp('console.log(1)', {}, 'srv.ts')), ['package/mcp-main-not-script'])
+  // The index must say the package has code.
+  const entry = { id: 'acme.demo', version: '1.0.0', code: false, contributes: ['mcpServers', 'skills'], access: { antumi: [], network: [], files: [], processes: [] } }
+  assert.ok(rulesOf(scanPackage(packageOf({ 'skills/a.md': 'x', 'srv.mjs': 'export {}' }, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }], mcpServers: [{ name: 's', main: 'srv.mjs' }] } }), { indexEntry: entry })).includes('index/mismatch'))
+})
+
 test('package structure', () => {
   const pack = (files, manifest) => rulesOf(scanPackage(packageOf(files, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }] }, ...manifest })))
   assert.deepEqual(pack({ 'skills/a.md': 'x', 'tools.mjs': 'x' }), ['package/undeclared-code'])
