@@ -45,7 +45,7 @@
 
 ## 规则
 
-每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 3（第 2 版加入宿主调用与事件的范围检查；第 3 版加入 `network/same-site-host`；已列出的版本要按新规则集重新扫描）。
+每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 4（第 2 版加入宿主调用与事件的范围检查；第 3 版加入 `network/same-site-host`；第 4 版加入视图、`@` 引用、发送前上下文、主题与配色的检查；已列出的版本要按新规则集重新扫描）。
 
 | 类别 | 规则 id（级别） | 检查什么 |
 | --- | --- | --- |
@@ -56,6 +56,7 @@
 | 进程与文件 | `process/undeclared`、`files/undeclared`（block） | 引入 `child_process`、`worker_threads`、`cluster` 需要非空 `access.processes`；引入 `fs`、`fs/promises` 需要非空 `access.files`。覆盖 `import`、`import()`、`require`、`__require`、`createRequire`、`process.getBuiltinModule`。 |
 | 环境变量 | `env/undeclared`、`env/dynamic-read`（block）；`env/runtime-variable`、`env/whole-object`（review） | 读取的 `process.env.NAME` 必须在 `env` 里；`process.env[x]` 为 block；展开、遍历或整体传递 `process.env` 为 review；`NODE_ENV`、`NO_COLOR`、`*_PROXY` 等常见运行时变量为 review。 |
 | 宿主调用与事件 | `host/scope-missing`、`events/scope-missing`、`access/backend-without-access`（block）；`host/dynamic-method`、`host/unknown-method`（review） | 插件的后台可以向 Antumi 要数据（任务、会话、代码改动等）。代码里每个宿主调用的方法，对应的范围都必须写在 `access.antumi` 里：扫描找出 `host.call('方法名', …)`（接收者叫 `host`，含 `context.host`）和存储的简写 `host.storage.get/set/delete/keys`，按 `host-methods.mjs` 里的「方法 → 范围」表核对。订阅的每个事件所需的范围同样必须在 `access.antumi` 里。声明了 `events`、`schedules` 或 `commands` 却完全没有 `access` 的插件被拦下，因为 Antumi 会拒绝它向宿主要的一切。方法名不是字符串字面量的调用为 `review`，表里没有的方法也是 `review`（可能是拼错，也可能是表该更新了）。 |
+| 界面与外观 | `prompt/scope-missing`、`styles/palette-invalid`、`styles/theme-invalid`、`package/page-directory`（block） | 见下。 |
 | 与索引一致 | `index/mismatch`、`index/previous-mismatch`（block） | `--index-entry` 时，id、版本、`access`、`code`、`contributes` 必须与条目相同；`--previous` 的包必须是同一个插件。 |
 
 **网络规则的细节。** 从 AST 的字符串字面量和模板开头里取出 `http(s)://`、`ws(s)://` 地址。主机按「源」精确匹配 `access.network` 与 `browserSites` 的 `origin`/`requestOrigins`：不支持通配，子域名要单独列（`api.acme.dev` 不覆盖 `acme.dev`），显式端口要与声明相同（默认端口等价），`wss` 按 `https`、`ws` 按 `http` 对待。`localhost`、回环地址、`example.*` 等保留域名，以及标准标识用的地址（W3C、JSON Schema、WHATWG、IETF、MDN 等，及 `.dtd`/`.xsd` 路径）不检查。整个字符串就是一个地址时视为请求目标，未声明为 `block`；地址夹在一句话里（多见于依赖的报错或文档链接）只算 `review`，因为无法确定它是不是被请求。`https://${host}` 这类主机在运行时才拼出来的为 `review`，且这类插件（例如用户自填站点地址）无法在静态声明里列全；这类插件可在 `access` 里写 `networkFromSettings: true`，但代码里写死的主机仍须由 `access.network` 或 `browserSites` 覆盖。
@@ -81,3 +82,10 @@
 ## 本地运行
 
 `npm ci` 后：`node market/scan.mjs <zip> [--previous <旧版.zip>] [--index-entry <json 文件或内联 JSON>] [--json out.json] [--markdown out.md]`，`npm test` 含这些脚本的测试。解析 JS 使用 `typescript` 7 自带的原生服务（`typescript/unstable/sync`），包内容只在内存中解析，不写盘，不执行。
+
+**视图、`@` 引用、发送前上下文、主题与配色（规则集 4）。** 清单的 `contributes` 还认 `views`（最多 8 个，`id` 不重复且不与页面同名；`slot` 为 `panel` 或 `overview`；`render` 为 `declarative` 或 `frame`，`frame` 必须有 `entry`、`declarative` 不能有）、`mentions`（最多 4 个）、`promptContext`（是一个对象，不是列表：`label` 加 `match`，`match` 至少有 `keywords` 或 `pattern`）、`markdownThemes` 与 `palettes`（各最多 8 个 `.json` 路径，不重复）。格式不对的清单是无效包，与应用的检查一致。`mentions` 由后台回答，和 `events`、`schedules`、`commands` 一样，没有 `access` 会被 `access/backend-without-access` 拦下。
+- `prompt/scope-missing`：声明了 `promptContext` 却缺 `conversations:content` 或 `conversations:send`（缺哪个报哪个），应用会拒绝这样的清单。`pattern` 必须在应用允许的正则子集内（`prompt-pattern.mjs`，从协议的 `promptPatternProblem` 移植，不允许回溯构造、分组嵌套、反向引用等），否则清单无效。
+- `styles/palette-invalid`、`styles/theme-invalid`：包里声明的配色或 Markdown 主题文件不符合应用的检查：超过大小（配色 16 KiB，主题 64 KiB）、不是 JSON、格式字段不对，或配色的值不是纯颜色（`style-files.mjs`，从协议的 `paletteValueProblem`、`PluginPaletteFile`、`PluginThemeShape` 移植）。主题的 CSS 由应用在使用时清理，这里不检查。声明了但包里没有的文件仍由 `package/contributed-path-missing` 报告。
+- `frame` 视图的 `entry` 与页面入口一样处理：必须在包内，其中的 `<script>` 报 `package/markup-script`，目录里的 JS 过全部代码规则；另加 `package/page-directory`：入口必须是子目录里的 `.html`，且该目录不能包含插件入口（目录里的东西都会交给框架，后台不该被它读到）。这条也适用于 `pages`。
+- `host-methods.mjs` 同步加入了 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（无需范围）和 `chat.card`（`conversations:send`），来源是协议的 `pluginViewHostMethods`。
+- `contributions.test.mjs` 在设置 `ANTUMI_REPO` 时，从主仓库的 `plugin-styles.test.ts` 与 `plugin-prompt-match.test.ts` 里读出应用自己的取值表，逐项核对移植的代码；没有设置时用测试里的副本。

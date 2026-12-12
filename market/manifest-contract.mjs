@@ -2,16 +2,28 @@
 // rather than through the SDK schema.
 
 import { EVENT_SCOPES } from './host-methods.mjs'
+import { promptPatternProblem } from './prompt-pattern.mjs'
 
 export const SCOPES = ['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
-export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus']
+export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'markdownThemes', 'palettes']
 // Declarations whose code runs in the plugin's backend when they fire (rule set 2).
-export const BACKEND_KINDS = ['events', 'schedules', 'commands']
+// Mentions are answered by the backend too (rule set 4); promptContext has its own scope rule.
+export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions']
+// What a promptContext reads and adds to, so both scopes are needed (PROMPT_CONTEXT_SCOPES in the protocol).
+export const PROMPT_CONTEXT_SCOPES = ['conversations:content', 'conversations:send']
+// Lists the app caps below the generic 64.
+const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8 }
+const VIEW_SLOTS = ['panel', 'overview']
+const VIEW_RENDERS = ['declarative', 'frame']
+const ID32 = /^[a-z][a-z0-9-]{0,31}$/
 const SETTING_TYPES = ['text', 'url', 'textarea', 'select', 'boolean', 'secret']
 const MENU_PLACES = ['task', 'conversation', 'message', 'file']
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const isCommandId = (value) => typeof value === 'string' && /^[a-z][a-zA-Z0-9.-]{0,63}$/.test(value)
+const isLabel = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 64
+// translations: { en: { <key>? } } as the app reads it.
+const isTranslated = (value, key) => value === undefined || (isObject(value) && isObject(value.en) && (value.en[key] === undefined || isLabel(value.en[key])))
 const isText = (value, max = 4096) => typeof value === 'string' && value.length > 0 && value.length <= max
 export const isHttpsOrigin = (value) => {
   try {
@@ -20,6 +32,20 @@ export const isHttpsOrigin = (value) => {
   } catch {
     return false
   }
+}
+
+// Why a promptContext declaration is refused (one object, not a list), or null.
+function promptContextProblem(item) {
+  if (!isObject(item) || !isLabel(item.label) || !isTranslated(item.translations, 'label') || !isObject(item.match)) return 'needs a label and a match'
+  const { keywords, pattern } = item.match
+  if (keywords === undefined && pattern === undefined) return 'match needs keywords or a pattern'
+  if (keywords !== undefined && !(Array.isArray(keywords) && keywords.length >= 1 && keywords.length <= 16 && keywords.every((word) => typeof word === 'string' && word.length >= 2 && word.length <= 40))) return 'match.keywords must be 1 to 16 words of 2 to 40 characters'
+  if (pattern !== undefined) {
+    if (typeof pattern !== 'string') return 'match.pattern must be a string'
+    const problem = promptPatternProblem(pattern)
+    if (problem) return `match.pattern is refused: ${problem}`
+  }
+  return null
 }
 
 // Returns { manifest } (normalised) or { errors }.
@@ -58,7 +84,13 @@ export function readManifest(bytes) {
         }
         continue
       }
-      if (!Array.isArray(list) || list.length > 64) { fail(`contributes.${kind} must be a list`); continue }
+      if (kind === 'promptContext') {
+        const problem = promptContextProblem(list)
+        if (problem) fail(`contributes.promptContext ${problem}`)
+        else contributes.promptContext = list
+        continue
+      }
+      if (!Array.isArray(list) || list.length > (LIST_LIMITS[kind] ?? 64)) { fail(`contributes.${kind} must be a list${LIST_LIMITS[kind] ? ` of up to ${LIST_LIMITS[kind]}` : ''}`); continue }
       list.forEach((item, i) => {
         const at = `contributes.${kind}[${i}]`
         if (kind === 'events') { if (!Object.hasOwn(EVENT_SCOPES, item)) fail(`${at} is not a known event`); return }
@@ -74,6 +106,13 @@ export function readManifest(bytes) {
           const every = Number.isInteger(item.every) && item.every >= 5 && item.every <= 7 * 24 * 60
           if (!(typeof item.id === 'string' && /^[a-z][a-zA-Z0-9-]{0,31}$/.test(item.id)) || every === isText(item.cron, 200)) fail(`${at} needs an id and exactly one of every (5 to 10080 minutes) or cron`)
         }
+        else if (kind === 'views') {
+          const frame = item.render === 'frame'
+          if (typeof item.id !== 'string' || !ID32.test(item.id) || !VIEW_SLOTS.includes(item.slot) || !isLabel(item.title) || !isTranslated(item.translations, 'title') || !VIEW_RENDERS.includes(item.render)) fail(`${at} needs an id, a slot (panel or overview), a title and a render (declarative or frame)`)
+          else if (frame !== (item.entry !== undefined) || (frame && !isText(item.entry, 240))) fail(`${at} needs an entry exactly when its render is frame`)
+        }
+        else if (kind === 'mentions') { if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.label) || !isTranslated(item.translations, 'label')) fail(`${at} needs an id and a label`) }
+        else if (kind === 'markdownThemes' || kind === 'palettes') { if (!isText(item.path, 240) || !item.path.endsWith('.json')) fail(`${at}.path must be a .json file`) }
         else if (kind === 'commands') { if (!isCommandId(item.id) || !isText(item.title, 64)) fail(`${at} needs an id and a title`) }
         else if (kind === 'mcpServers') {
           if (!isText(item.name, 100)) fail(`${at}.name is required`)
@@ -81,11 +120,14 @@ export function readManifest(bytes) {
           else if (item.url !== undefined && !(typeof item.url === 'string' && item.url.startsWith('https://') && URL.canParse(item.url))) fail(`${at}.url must be https`)
         }
       })
-      const identity = { settings: 'key', schedules: 'id', commands: 'id' }[kind]
+      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
       const names = kind === 'events' ? list : identity ? list.map((item) => item?.[identity]) : []
       if (new Set(names).size !== names.length) fail(`contributes.${kind} lists the same ${identity ?? 'event'} twice`)
       if (list.length) contributes[kind] = list
     }
+    // A view and a page share one namespace of ids.
+    const pageIds = new Set((contributes.pages ?? []).map((item) => item.id))
+    for (const view of contributes.views ?? []) if (pageIds.has(view.id)) fail(`view ${view.id} has the id of a page`)
     // A slash command and a menu can only run a command the plugin declares.
     const commandIds = new Set((contributes.commands ?? []).map((item) => item.id))
     for (const item of contributes.chatCommands ?? []) if (item.run !== undefined && !item.prompt && !commandIds.has(item.run)) fail(`slash command ${item.name} runs undeclared command ${item.run}`)
@@ -136,9 +178,12 @@ export const contributionKinds = (manifest) => Object.keys(manifest.contributes)
 
 // Paths the ZIP must hold for what the manifest contributes.
 export function contributedPaths(manifest) {
-  const { skills = [], pets = [], pages = [], mcpServers = [] } = manifest.contributes
-  return [...skills.map((i) => i.path), ...pets.map((i) => i.path), ...pages.map((i) => i.entry), ...mcpServers.filter((i) => i.main).map((i) => i.main)]
+  const { skills = [], pets = [], mcpServers = [], markdownThemes = [], palettes = [] } = manifest.contributes
+  return [...skills.map((i) => i.path), ...pets.map((i) => i.path), ...framedEntries(manifest), ...mcpServers.filter((i) => i.main).map((i) => i.main), ...markdownThemes.map((i) => i.path), ...palettes.map((i) => i.path)]
 }
+
+// The HTML a frame is served from: a page's entry, or a frame view's.
+export const framedEntries = (manifest) => [...(manifest.contributes.pages ?? []).map((i) => i.entry), ...(manifest.contributes.views ?? []).filter((i) => i.entry).map((i) => i.entry)]
 
 export const mcpMains = (manifest) => (manifest.contributes.mcpServers ?? []).filter((i) => i.main).map((i) => i.main)
 

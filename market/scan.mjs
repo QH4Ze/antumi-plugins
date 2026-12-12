@@ -5,14 +5,17 @@ import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { BACKEND_KINDS, accessItems, contributedPaths, contributionKinds, declaredOrigins, hasCode, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { BACKEND_KINDS, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { styleFileProblem } from './style-files.mjs'
 import { EVENT_SCOPES, HOST_METHODS } from './host-methods.mjs'
 import { renderMarkdown } from './scan-report.mjs'
 
 // Bump when a rule is added, removed or changes what it flags; the index records it per version.
 // 2: the host methods and events a plugin uses must be covered by access.antumi.
 // 3: a host of a declared site that the list does not name is a review, not a block.
-export const RULE_SET = 3
+// 4: views, mentions, promptContext and shipped themes and palettes: a promptContext needs its two scopes,
+//    a theme or palette must pass the app's checks, and a frame's entry is held to a page's directory rules.
+export const RULE_SET = 4
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -23,6 +26,7 @@ export const RULES = {
   'package/mcp-main-not-script': ['block', 'An MCP server script that is not a .js, .mjs or .cjs file, so it would run unscanned'],
   'package/undeclared-code': ['block', 'JavaScript in a package that declares no entry and no MCP server for it'],
   'package/contributed-path-missing': ['block', 'A path the manifest contributes is not in the package'],
+  'package/page-directory': ['block', 'A page or frame view entry that is not an .html file in a subdirectory, or whose directory holds the plugin entry'],
   'package/markup-script': ['review', 'A page or image holds a <script> that this scan does not read'],
   'code/parse-error': ['block', 'JavaScript that does not parse'],
   'code/minified': ['block', 'Minified code: lines far longer than hand-written or bundled source'],
@@ -53,6 +57,9 @@ export const RULES = {
   'host/dynamic-method': ['review', 'A host call whose method is not a string literal, so its scope cannot be checked'],
   'host/unknown-method': ['review', 'A host method this scan does not know: a typo, one Antumi does not have, or one newer than the scan table'],
   'events/scope-missing': ['block', 'A subscribed event needs a scope that access.antumi does not list'],
+  'prompt/scope-missing': ['block', 'A promptContext needs conversations:content and conversations:send in access.antumi'],
+  'styles/palette-invalid': ['block', 'A palette file the app would refuse: too large, not JSON, the wrong shape, or a value that is not a plain colour'],
+  'styles/theme-invalid': ['block', 'A Markdown theme file the app would refuse: too large, not JSON, or the wrong shape'],
   'access/backend-without-access': ['block', 'Declares events, schedules or commands but has no access, so Antumi would refuse everything it asks for'],
   'index/mismatch': ['block', 'The manifest does not match the index entry'],
   'index/previous-mismatch': ['block', 'The previous package is another plugin']
@@ -167,6 +174,19 @@ function analyze(bytes) {
   for (const main of mcpMains(manifest)) if (!SCRIPT.test(main)) add('package/mcp-main-not-script', { file: main })
   const allowedScripts = new Set([...(manifest.entry ? [manifest.entry.main] : []), ...mcpMains(manifest)])
   if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name)) add('package/undeclared-code', { file: name })
+  // The app refuses a frame whose entry is not an HTML file in a directory of its own, since the whole
+  // directory is served to the frame and the backend is not the frame's to read.
+  for (const page of framedEntries(manifest)) {
+    const directory = page.slice(0, page.lastIndexOf('/') + 1)
+    if (!page.endsWith('.html') || !page.includes('/') || (manifest.entry && manifest.entry.main.startsWith(directory))) add('package/page-directory', { file: page })
+  }
+  for (const [kind, key] of [['palette', 'palettes'], ['theme', 'markdownThemes']]) {
+    for (const { path } of manifest.contributes[key] ?? []) {
+      const bytes = contents.get(path)
+      const problem = bytes && styleFileProblem(kind, bytes)
+      if (problem) add(`styles/${kind}-invalid`, { file: path, excerpt: problem })
+    }
+  }
   for (const [name, data] of contents) {
     if (MARKUP.test(name) && /<script[\s>]/i.test(new TextDecoder().decode(data))) add('package/markup-script', { file: name })
   }
@@ -219,6 +239,9 @@ function analyze(bytes) {
   for (const event of manifest.contributes.events ?? []) {
     const scope = EVENT_SCOPES[event]
     if (scope && !granted(scope)) add('events/scope-missing', { file: 'manifest.json', excerpt: `${event} needs ${scope}`, detail: event })
+  }
+  if (manifest.contributes.promptContext) {
+    for (const scope of PROMPT_CONTEXT_SCOPES) if (!granted(scope)) add('prompt/scope-missing', { file: 'manifest.json', excerpt: `promptContext needs ${scope}`, detail: scope })
   }
   const backend = BACKEND_KINDS.filter((kind) => manifest.contributes[kind]?.length)
   if (backend.length && !manifest.hasAccess) add('access/backend-without-access', { file: 'manifest.json', excerpt: `declares ${backend.join(', ')}`, detail: backend.join(',') })

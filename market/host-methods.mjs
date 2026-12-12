@@ -1,6 +1,6 @@
 // What a plugin may ask of Antumi, copied from the main repository's protocol, which is the source of
-// truth: HOST_METHODS from `pluginHostMethods` in packages/protocol/src/plugin-host.ts and
-// plugin-host-records.ts (each method's `scope`), EVENT_SCOPES from `PLUGIN_EVENT_SCOPES` in
+// truth: HOST_METHODS from `pluginHostMethods` in packages/protocol/src/plugin-host.ts,
+// plugin-host-records.ts and plugin-views.ts (`pluginViewHostMethods`) (each method's `scope`), EVENT_SCOPES from `PLUGIN_EVENT_SCOPES` in
 // packages/protocol/src/plugin-events.ts. null: no scope is needed (but core still serves nothing to
 // a plugin with no `access` at all).
 //
@@ -33,7 +33,11 @@ export const HOST_METHODS = {
   'usage.summary': 'usage:read',
   'routines.run': 'routines:run',
   'model.ask': 'model:quick',
-  'notify': 'notify'
+  'notify': 'notify',
+  'ui.refresh': null,
+  'ui.setBadge': null,
+  'ui.clearBadge': null,
+  'chat.card': 'conversations:send'
 }
 
 export const EVENT_SCOPES = {

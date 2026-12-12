@@ -1,0 +1,154 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { readManifest } from './manifest-contract.mjs'
+import { promptPatternProblem } from './prompt-pattern.mjs'
+import { paletteFileProblem, paletteValueProblem, themeFileProblem } from './style-files.mjs'
+import { scanPackage } from './scan.mjs'
+import { packageOf } from './fixture-packages.mjs'
+
+const rulesOf = (report) => report.findings.map((f) => f.rule)
+const grants = (...scopes) => ({ access: { antumi: scopes.map((scope) => ({ scope })), network: [], files: [], processes: [] } })
+const read = (contributes) => readManifest(new TextEncoder().encode(JSON.stringify({ id: 'acme.demo', version: '1.0.0', engines: { antumi: '>=0.24.0' }, entry: { runtime: 'node', main: 'main.mjs' }, contributes })))
+const refused = (contributes, pattern) => assert.match(read(contributes).errors?.join(';') ?? '', pattern)
+const palette = (extra = {}) => JSON.stringify({ format: 'antumi-palette', version: 1, id: 'sea', name: 'Sea', light: { '--text': '#111111' }, dark: { '--text': '#eeeeee' }, ...extra })
+const theme = (extra = {}) => JSON.stringify({ format: 'antumi-markdown-theme', version: 1, name: 'Calm', css: '.markdown { color: red }', ...extra })
+
+test('the contract reads views, mentions, promptContext, themes and palettes', () => {
+  const full = read({
+    views: [{ id: 'board', slot: 'panel', title: 'Board', render: 'declarative' }, { id: 'home', slot: 'overview', title: 'Home', render: 'frame', entry: 'ui/index.html', translations: { en: { title: 'Home' } } }],
+    mentions: [{ id: 'docs', label: 'Docs' }],
+    promptContext: { label: 'Tickets', match: { keywords: ['ticket'], pattern: '#\\d+' } },
+    markdownThemes: [{ path: 'themes/calm.json' }], palettes: [{ path: 'palettes/sea.json' }]
+  })
+  assert.ok(full.manifest, JSON.stringify(full.errors))
+  assert.deepEqual(Object.keys(full.manifest.contributes).sort(), ['markdownThemes', 'mentions', 'palettes', 'promptContext', 'views'])
+})
+
+test('the contract refuses what the app refuses in those declarations', () => {
+  const view = { id: 'board', slot: 'panel', title: 'Board', render: 'declarative' }
+  refused({ views: [{ ...view, entry: 'ui/index.html' }] }, /entry exactly when/)
+  refused({ views: [{ ...view, render: 'frame' }] }, /entry exactly when/)
+  refused({ views: [{ ...view, slot: 'sidebar' }] }, /slot/)
+  refused({ views: [view, view] }, /same id twice/)
+  refused({ views: Array.from({ length: 9 }, (_, i) => ({ ...view, id: `v${i}` })) }, /up to 8/)
+  refused({ pages: [{ id: 'board', entry: 'ui/index.html' }], views: [view] }, /id of a page/)
+  refused({ mentions: [{ id: 'docs', label: '' }] }, /id and a label/)
+  refused({ mentions: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, label: id })) }, /up to 4/)
+  refused({ markdownThemes: [{ path: 'theme.css' }] }, /\.json/)
+  refused({ palettes: [{ path: 'a.json' }, { path: 'a.json' }] }, /same path twice/)
+  refused({ palettes: Array.from({ length: 9 }, (_, i) => ({ path: `${i}.json` })) }, /up to 8/)
+  refused({ promptContext: { label: 'T', match: {} } }, /keywords or a pattern/)
+  refused({ promptContext: { label: 'T', match: { keywords: ['a'] } } }, /keywords/)
+  refused({ promptContext: { label: 'T', match: { pattern: '(a+)+$' } } }, /refused: .*plain text/)
+  refused({ promptContext: [{ label: 'T', match: { keywords: ['ticket'] } }] }, /label and a match/)
+})
+
+test('a promptContext needs both of its scopes', () => {
+  const declared = { promptContext: { label: 'Tickets', match: { keywords: ['ticket'] } } }
+  const scan = (access) => scanPackage(packageOf({}, { contributes: declared, ...access }))
+  assert.deepEqual(rulesOf(scan(grants('conversations:content', 'conversations:send'))), [])
+  for (const have of [['conversations:content'], ['conversations:send'], []]) {
+    const report = scan(grants(...have))
+    assert.deepEqual([...new Set(rulesOf(report))], ['prompt/scope-missing'], have.join())
+    assert.equal(report.findings.length, 2 - have.length)
+    assert.equal(report.verdict, 'blocked')
+  }
+  assert.equal(scan({ access: null }).findings.filter((f) => f.rule === 'prompt/scope-missing').length, 2)
+})
+
+test('a mention source without any access is blocked as a backend', () => {
+  assert.deepEqual(rulesOf(scanPackage(packageOf({}, { contributes: { mentions: [{ id: 'docs', label: 'Docs' }] }, access: null }))), ['access/backend-without-access'])
+})
+
+test('a palette or theme the app would refuse is blocked, one it takes is clean', () => {
+  const scan = (files, contributes = { palettes: [{ path: 'p.json' }], markdownThemes: [{ path: 't.json' }] }) => scanPackage(packageOf(files, { contributes, entry: null }))
+  assert.deepEqual(rulesOf(scan({ 'p.json': palette(), 't.json': theme() })), [])
+  const badPalette = scan({ 'p.json': palette({ light: { '--text': 'url(https://evil.example/x.png)' } }), 't.json': theme() })
+  assert.deepEqual(rulesOf(badPalette), ['styles/palette-invalid'])
+  assert.match(badPalette.findings[0].excerpt, /not a plain colour/)
+  assert.equal(badPalette.verdict, 'blocked')
+  assert.deepEqual(rulesOf(scan({ 'p.json': palette(), 't.json': theme({ format: 'other' }) })), ['styles/theme-invalid'])
+  assert.deepEqual(rulesOf(scan({ 'p.json': '{ not json', 't.json': theme() })), ['styles/palette-invalid'])
+  assert.deepEqual(rulesOf(scan({ 'p.json': palette({ name: 'x'.repeat(20 * 1024) }), 't.json': theme() })), ['styles/palette-invalid'])
+  assert.deepEqual(rulesOf(scan({ 'p.json': palette(), 't.json': theme({ css: 'a'.repeat(70 * 1024) }) })), ['styles/theme-invalid'])
+  // A file the manifest names but the package lacks is the existing path rule's.
+  assert.deepEqual(rulesOf(scan({ 'p.json': palette() })), ['package/contributed-path-missing'])
+})
+
+test('palette and theme shapes match the app (the cases of plugin-styles.test.ts)', () => {
+  const file = JSON.parse(palette())
+  assert.equal(paletteFileProblem(file), null)
+  for (const bad of [{ light: { color: '#fff' } }, { light: { '--a;b': '#fff' } }, { id: 'Not Valid' }, { version: 2 }, { light: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`--t${i}`, '#fff'])) }, { name: '  ' }, { dark: undefined }]) assert.notEqual(paletteFileProblem({ ...file, ...bad }), null, JSON.stringify(bad).slice(0, 60))
+  assert.equal(themeFileProblem({ format: 'antumi-markdown-theme', version: 1, name: 'x' }), null)
+  assert.notEqual(themeFileProblem({ format: 'antumi-markdown-theme', version: 1, name: '' }), null)
+})
+
+test('a frame view entry is scanned as a page entry is', () => {
+  const frame = (entry, files = {}, extra = {}) => scanPackage(packageOf({ [entry]: '<p>hi</p>', ...files }, { contributes: { views: [{ id: 'home', slot: 'overview', title: 'Home', render: 'frame', entry }] }, ...extra }))
+  assert.deepEqual(rulesOf(frame('ui/index.html')), [])
+  assert.deepEqual(rulesOf(frame('ui/index.html', { 'ui/index.html': '<script>run()</script>' })), ['package/markup-script'])
+  assert.deepEqual(rulesOf(frame('ui/index.html', { 'ui/app.js': 'eval("1")' })), ['dynamic/eval'])
+  assert.deepEqual(rulesOf(frame('ui/index.html', { 'ui/index.html': null })), ['package/contributed-path-missing'])
+  assert.deepEqual(rulesOf(frame('index.html')), ['package/page-directory'])
+  assert.deepEqual(rulesOf(frame('ui/index.htm')), ['package/page-directory'])
+  assert.deepEqual(rulesOf(frame('ui/index.html', { 'ui/main.mjs': 'export const a = 1' }, { entry: { runtime: 'node', main: 'ui/main.mjs' } })), ['package/page-directory'])
+  const page = scanPackage(packageOf({ 'ui/index.html': '<p/>', 'ui/main.mjs': 'export const a = 1' }, { contributes: { pages: [{ id: 'p', label: 'P', entry: 'ui/index.html' }] }, entry: { runtime: 'node', main: 'ui/main.mjs' } }))
+  assert.deepEqual(rulesOf(page), ['package/page-directory'])
+})
+
+// The tables of the app's own tests, read from the main repository so the two cannot drift silently.
+// Without ANTUMI_REPO the copies below still run.
+const repository = process.env.ANTUMI_REPO
+const appTest = (file) => {
+  const target = path.join(repository, 'packages/protocol/src', file)
+  assert.ok(existsSync(target), 'ANTUMI_REPO is not the main repository')
+  return readFileSync(target, 'utf8')
+}
+// The array literal that starts at or after `marker`, evaluated: the tables are plain data (a few use .repeat or .replace).
+const tableAfter = (source, marker, from = 0) => {
+  const start = source.indexOf(marker, from)
+  assert.ok(start >= 0, `the app's test no longer has ${marker}: update this test`)
+  const open = source.indexOf('[', start + marker.length - 1)
+  let depth = 0
+  let quote = ''
+  for (let at = open; at < source.length; at++) {
+    const ch = source[at]
+    if (quote) { if (ch === '\\') at++; else if (ch === quote) quote = '' } else if (ch === "'" || ch === '"' || ch === '`') quote = ch
+    else if (ch === '[') depth++
+    else if (ch === ']' && --depth === 0) return { table: new Function(`return ${source.slice(open, at + 1)}`)(), end: at }
+  }
+  throw new Error(`no end of the table after ${marker}`)
+}
+
+const ACCEPTED_VALUES = ['#fff', '#ffff', '#c2542d', '#c2542d55', '#C2542D', 'rgb(194 84 45)', 'rgb(194, 84, 45)', 'rgba(0, 0, 0, 0.4)', 'rgb(0 0 0 / 4%)', 'rgb(none 0 0)', 'hsl(12 62% 46%)', 'oklch(62% 0.15 40)', 'color-mix(in oklab, #c2542d 60%, #000000)', 'color-mix(in oklab, color-mix(in srgb, #fff, #000) 50%, #123)']
+const REFUSED_VALUES = ['url(https://evil.example/x.png)', 'rgb(0 0 0); background: red', 'var(--text)', '#ggg', 'red', 'rgb(0 0 calc(1 + 2))', 'rgb(0 0 0', 'color-mix(in oklab, #fff 150%, #000)', 'light-dark(#fff, #000)', '', `#${'a'.repeat(80)}`, 'rgb(0 0 0) !important', '\\75rl(x)']
+
+test('palette values: a copy of the app table', () => {
+  for (const value of ACCEPTED_VALUES) assert.equal(paletteValueProblem(value), null, value)
+  for (const value of REFUSED_VALUES) assert.notEqual(paletteValueProblem(value), null, value)
+})
+
+test('palette values match the app test table in the main repository', { skip: repository ? false : 'set ANTUMI_REPO to the main repository to compare' }, () => {
+  const source = appTest('plugin-styles.test.ts')
+  const accepted = tableAfter(source, 'it.each([')
+  const refusedAll = tableAfter(source, 'it.each([', accepted.end)
+  assert.ok(accepted.table.length >= 10 && refusedAll.table.length >= 10, 'the tables were not read')
+  for (const value of accepted.table) assert.equal(paletteValueProblem(value), null, `the app accepts ${JSON.stringify(value)}`)
+  for (const [value, why] of refusedAll.table) assert.notEqual(paletteValueProblem(value), null, `the app refuses ${JSON.stringify(value)} (${why})`)
+})
+
+test('prompt patterns: a copy of the app table', () => {
+  for (const pattern of ['\\b[A-Z]{2,10}-\\d+\\b', '#\\d+', '(?:issue|ticket) \\d{1,6}', '[^\\s]+@example\\.com', 'JIRA|LINEAR-\\d+', 'x*y']) assert.equal(promptPatternProblem(pattern), null, pattern)
+  for (const [pattern, named] of [['(a+)+$', 'plain text, not +'], ['(a)\\1', 'backreferences'], ['foo(?=bar)', 'lookahead'], ['a**', 'cannot follow another quantifier'], ['a*', 'every message would match'], ['', 'empty'], ['[z-a]', 'out of order'], ['\\d{100}\\d{100}\\d{100}', 'too large']]) assert.match(promptPatternProblem(pattern) ?? '', new RegExp(named), pattern)
+})
+
+test('prompt patterns match the app test table in the main repository', { skip: repository ? false : 'set ANTUMI_REPO to the main repository to compare' }, () => {
+  const source = appTest('plugin-prompt-match.test.ts')
+  const accepted = tableAfter(source, 'const ACCEPTED: Array<[string, string[], string[]]> = [').table
+  const refusedAll = tableAfter(source, 'const REFUSED: Array<[string, string]> = [').table
+  assert.ok(accepted.length >= 10 && refusedAll.length >= 10, 'the tables were not read')
+  for (const [pattern] of accepted) assert.equal(promptPatternProblem(pattern), null, `the app accepts ${pattern}`)
+  for (const [pattern, named] of refusedAll) assert.ok((promptPatternProblem(pattern) ?? '').includes(named), `the app refuses ${pattern} naming "${named}", this port says ${promptPatternProblem(pattern)}`)
+})
