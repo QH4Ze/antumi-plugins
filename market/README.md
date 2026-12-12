@@ -1,0 +1,77 @@
+# Antumi 插件市场索引与扫描
+
+`plugins.json` 是 Antumi「插件市场」的索引：列出可安装的插件，来源可以是任何 GitHub 仓库。应用只安装索引里列出的版本，并校验 ZIP 的 SHA-256。每个被列出的版本都会经过自动扫描。
+
+**扫描是「已扫描」，不是「安全」。** 它是基于规则的静态检查，不用任何 AI 模型，只抬高做坏事的门槛，不能证明一个插件没问题。应用界面也只会写「已扫描」。
+
+## 提交一个插件
+
+1. 在自己的仓库按 Release 发布插件 ZIP（根目录有 `manifest.json`，通常带一个打包好的 `main.mjs`）。`manifest.json` 里用 `access` 如实声明它需要的权限、网络、文件和外部程序。
+2. 本地检查：`node market/scan.mjs 你的插件.zip`，退出码 0 表示干净，1 有发现，2 表示包本身无效。
+3. 向本仓库提 PR，在 `market/plugins.json` 的 `plugins` 里加一条（按 `id` 排序）。字段见下，`sha256` 用 `shasum -a 256` 计算，`scanned.rules` 填当前规则集版本。
+4. PR 上的 Market scan 工作流会按条目里的地址下载该 Release 资产，核对 SHA-256，扫描并把报告写进任务摘要，同时上传为产物。有 `block` 发现或元数据对不上时任务失败。
+
+条目示例：
+
+```json
+{ "id": "acme.demo", "name": "Demo", "description": "…", "descriptionEn": "…",
+  "author": "acme", "repository": "acme/plugins", "tagPrefix": "demo-v",
+  "tag": "demo-v1.0.0", "version": "1.0.0", "asset": "antumi-plugin-demo-1.0.0.zip", "sha256": "…",
+  "code": true, "contributes": ["sources"],
+  "access": { "antumi": [], "network": ["https://api.acme.dev"], "files": [], "processes": [] },
+  "scanned": { "at": "2026-12-12", "rules": 1 } }
+```
+
+`author` 必须是仓库所有者；`antumi.` 开头的 id 只属于 `flyhero/antumi-plugins`；`tag` 是 `tagPrefix + version`（没有前缀时为 `version` 或 `v` + `version`）；资产名是 `<名称>-<version>.zip`；`access` 和 `contributes` 必须与包内 `manifest.json` 一致。`node market/index.mjs` 校验整个索引。
+
+## 首次上架：维护者看什么
+
+首次上架必须由人合并。维护者看三件事：
+
+- **扫描报告**：没有 `block`；每条 `review` 都能解释。
+- **访问清单**：报告里的「Access it asks for」。每一项权限、域名、文件、外部程序都应当是这个插件的功能确实需要的，`why` 能说明原因。
+- **id 不是别人的名字**：插件 id、名称和描述不冒充已有的插件或某个产品，作者与仓库所有者一致。
+
+建议用分支保护或 CODEOWNERS 要求 `market/plugins.json` 的 PR 经维护者批准。
+
+## 之后的版本自动进入
+
+`Market discover` 工作流每天运行一次：对每个已列出的插件，找最新的、非草稿、非预发布的 Release（按 `tagPrefix` 过滤，按同名前缀挑资产），比索引新就下载、核对、与已列出的版本对比扫描。
+
+- 没有 `block`，没有新增的 `review` 发现，且访问清单没有增加：直接更新条目并提交到默认分支。
+- 否则开一个 PR，正文是 Markdown 报告，交给维护者。关闭的 PR 视为拒绝，不会重复开。
+
+「访问增加」指新增了权限、域名、文件、外部程序、`networkFromSettings`（访问用户在设置里填的地址）、浏览器站点、环境变量、MCP 服务，从无代码变为有代码，或新引入 `fs`、`child_process` 等模块。例外：上一版完全没有 `access` 字段时，首次声明的域名、文件、外部程序不算增加（应用同样这样处理），只有新的 Antumi 权限算。
+
+## 规则
+
+每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增。
+
+| 类别 | 规则 id（级别） | 检查什么 |
+| --- | --- | --- |
+| 包结构 | `package/path-escape`、`symlink`、`native-binary`、`executable-file`、`entry-missing`、`undeclared-code`、`contributed-path-missing`（block）；`markup-script`（review） | 路径不越界、无符号链接、无原生二进制/可执行文件（按扩展名和 ELF/Mach-O/PE 头判断，含 `.wasm`）；声明的入口和贡献的文件都在包内；没有 `entry` 的包不含 JS（`mcpServers[].main` 除外）。包超过 32 MiB、2048 个条目、或 ZIP 目录与内容不符时为无效包（退出码 2）。 |
+| 可读性 | `code/parse-error`、`minified`、`obfuscated`（block）；`encoded-blob`（review） | 每个 JS 都能解析；平均行长 > 200 且文件 ≥ 1 KiB，或超过一半字符在 1000 字符以上的长行；`_0x…` 标识符 ≥ 5 个；转义的 ASCII 字符占比 > 5%；几乎只由 `[]()!+` 写成；≥ 1024 字符的 base64 字符串字面量。真实插件的实测值是平均行长 36 到 41，转义 ASCII 占比不超过 0.6%。 |
+| 动态代码 | `dynamic/eval`、`function-constructor`、`vm`、`webassembly`、`process-binding`、`module-load`（block）；`import`、`require`（review） | `eval`、`new Function`、`vm` 模块、WebAssembly 编译、`process.binding`/`dlopen`、`Module._load`；参数不是字面量的 `import()`、`require()`（含 esbuild 的 `__require`）。 |
+| 网络 | `network/undeclared-host`、`plain-http`、`raw-socket`（block）；`mentioned-host`、`mentioned-plain-http`、`dynamic-host`（review） | 见下。 |
+| 进程与文件 | `process/undeclared`、`files/undeclared`（block） | 引入 `child_process`、`worker_threads`、`cluster` 需要非空 `access.processes`；引入 `fs`、`fs/promises` 需要非空 `access.files`。覆盖 `import`、`import()`、`require`、`__require`、`createRequire`、`process.getBuiltinModule`。 |
+| 环境变量 | `env/undeclared`、`env/dynamic-read`（block）；`env/runtime-variable`、`env/whole-object`（review） | 读取的 `process.env.NAME` 必须在 `env` 里；`process.env[x]` 为 block；展开、遍历或整体传递 `process.env` 为 review；`NODE_ENV`、`NO_COLOR`、`*_PROXY` 等常见运行时变量为 review。 |
+| 与索引一致 | `index/mismatch`、`index/previous-mismatch`（block） | `--index-entry` 时，id、版本、`access`、`code`、`contributes` 必须与条目相同；`--previous` 的包必须是同一个插件。 |
+
+**网络规则的细节。** 从 AST 的字符串字面量和模板开头里取出 `http(s)://`、`ws(s)://` 地址。主机按「源」精确匹配 `access.network` 与 `browserSites` 的 `origin`/`requestOrigins`：不支持通配，子域名要单独列（`api.acme.dev` 不覆盖 `acme.dev`），显式端口要与声明相同（默认端口等价），`wss` 按 `https`、`ws` 按 `http` 对待。`localhost`、回环地址、`example.*` 等保留域名，以及标准标识用的地址（W3C、JSON Schema、WHATWG、IETF、MDN 等，及 `.dtd`/`.xsd` 路径）不检查。整个字符串就是一个地址时视为请求目标，未声明为 `block`；地址夹在一句话里（多见于依赖的报错或文档链接）只算 `review`，因为无法确定它是不是被请求。`https://${host}` 这类主机在运行时才拼出来的为 `review`，且这类插件（例如用户自填站点地址）无法在静态声明里列全；这类插件可在 `access` 里写 `networkFromSettings: true`，但代码里写死的主机仍须由 `access.network` 或 `browserSites` 覆盖。
+
+**与上一版对比。** 带 `--previous` 时，报告列出新增的访问项、主机、Node 内置模块、环境变量、增删的文件，并在 JSON 里设置 `accessWidened`。上一版里已有的 `review` 发现标为「已存在」，不再要求人看。
+
+## 局限
+
+- 这是静态扫描：只看打包后的单个文件里写得出来的东西。拆开拼接的字符串（如 `"ht" + "tps://"`）、间接取到的 `eval`、运行时下载代码、读取别的文件再执行，都可能绕过，故意规避的人总能做到。
+- 页面 HTML、技能和提示词的文本内容不在检查范围；`<script>` 只报 `review`。
+- `process.env` 经别名或经 SDK 的函数参数读取时，看不到具体变量名。
+- 扫描抬高门槛、留下记录，并让每次访问范围的变化被人看到。
+
+## 标记有问题的版本
+
+发现某个已列出的版本有问题时，在 `flagged` 里加一条：`{ "id": "…", "versions": ["1.0.0"], "reason": "…", "reasonEn": "…" }`。这只是在索引里标记，应用会提示用户，不会替用户停用或卸载。
+
+## 本地运行
+
+`npm ci` 后：`node market/scan.mjs <zip> [--previous <旧版.zip>] [--index-entry <json 文件或内联 JSON>] [--json out.json] [--markdown out.md]`，`npm test` 含这些脚本的测试。解析 JS 使用 `typescript` 7 自带的原生服务（`typescript/unstable/sync`），包内容只在内存中解析，不写盘，不执行。

@@ -1,0 +1,94 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readIndex, validateIndex } from './index.mjs'
+
+const entry = (overrides = {}) => ({
+  id: 'acme.demo',
+  name: 'Demo',
+  description: '演示插件',
+  descriptionEn: 'A demo plugin',
+  author: 'acme',
+  repository: 'acme/plugins',
+  tag: 'v1.2.0',
+  version: '1.2.0',
+  asset: 'demo-1.2.0.zip',
+  sha256: 'a'.repeat(64),
+  code: true,
+  contributes: ['sources'],
+  access: { antumi: [{ scope: 'tasks:read', why: 'reads tasks' }], network: ['https://api.acme.dev'], files: [], processes: [] },
+  scanned: { at: '2026-12-12', rules: 1 },
+  ...overrides
+})
+const index = (plugins = [], flagged = []) => ({ version: 1, plugins, flagged })
+const problems = (value) => validateIndex(value).join('\n')
+
+test('the shipped index is valid and starts empty', async () => {
+  const shipped = await readIndex()
+  assert.deepEqual(validateIndex(shipped), [])
+  assert.deepEqual(shipped, { version: 1, plugins: [], flagged: [] })
+})
+
+test('accepts a well-formed index', () => {
+  const official = entry({ id: 'antumi.github', author: 'flyhero', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v', tag: 'github-v1.2.0', asset: 'antumi-plugin-github-1.2.0.zip' })
+  assert.deepEqual(validateIndex(index([entry(), official], [{ id: 'acme.old', versions: ['1.0.0'], reason: '行为异常', reasonEn: 'Misbehaves' }])), [])
+  assert.deepEqual(validateIndex(index([entry({ tag: '1.2.0' })])), [])
+})
+
+test('rejects what is not the shape', () => {
+  assert.match(problems(null), /must be an object/)
+  assert.match(problems({ ...index(), version: 2 }), /version must be 1/)
+  assert.match(problems({ plugins: [], flagged: [], extra: 1 }), /unknown field extra/)
+  assert.match(problems({ version: 1, plugins: {} }), /plugins must be a list/)
+  assert.match(problems(index([entry({ surprise: true })])), /unknown field surprise/)
+  assert.match(problems(index([{ id: 'acme.demo' }])), /missing name/)
+})
+
+test('ids are unique, sorted, and antumi. is reserved', () => {
+  assert.match(problems(index([entry(), entry()])), /unique/)
+  assert.match(problems(index([entry({ id: 'acme.b' }), entry({ id: 'acme.a' })])), /sorted by id/)
+  assert.match(problems(index([entry({ id: 'antumi.fake' })])), /belong to flyhero\/antumi-plugins/)
+  assert.match(problems(index([entry({ id: 'Bad_ID' })])), /id must look like/)
+  assert.equal(problems(index([entry({ id: 'antumi.real', author: 'flyhero', repository: 'flyhero/antumi-plugins' })])), '')
+})
+
+test('author, tag, asset and version agree', () => {
+  assert.match(problems(index([entry({ author: 'someone' })])), /repository owner/)
+  assert.match(problems(index([entry({ repository: 'not a repo' })])), /owner\/name/)
+  assert.match(problems(index([entry({ tag: 'v1.2.1' })])), /tag must be/)
+  assert.match(problems(index([entry({ tagPrefix: 'demo-v', tag: 'v1.2.0' })])), /tagPrefix \+ version/)
+  assert.equal(problems(index([entry({ tagPrefix: 'demo-v', tag: 'demo-v1.2.0' })])), '')
+  assert.match(problems(index([entry({ asset: 'demo-1.2.1.zip' })])), /<name>-<version>\.zip/)
+  assert.match(problems(index([entry({ asset: '../demo-1.2.0.zip' })])), /\.zip file name/)
+  assert.match(problems(index([entry({ version: '1.2' })])), /semver/)
+  assert.match(problems(index([entry({ tag: 'v1.2.0/../x' })])), /valid release tag/)
+})
+
+test('sha256, scanned, contributes and access are strict', () => {
+  assert.match(problems(index([entry({ sha256: 'A'.repeat(64) })])), /sha256/)
+  assert.match(problems(index([entry({ sha256: 'a'.repeat(63) })])), /sha256/)
+  assert.match(problems(index([entry({ scanned: { at: '2026-02-30', rules: 1 } })])), /scanned\.at/)
+  assert.match(problems(index([entry({ scanned: { at: '2026-12-12', rules: 0 } })])), /scanned\.rules/)
+  assert.match(problems(index([entry({ contributes: ['sources', 'pets'] })])), /sorted/)
+  assert.match(problems(index([entry({ contributes: ['widgets'] })])), /kinds from/)
+  assert.match(problems(index([entry({ code: 'yes' })])), /code must be/)
+  assert.match(problems(index([entry({ access: { antumi: [{ scope: 'root' }], network: [], files: [], processes: [] } })])), /access\.antumi/)
+  assert.match(problems(index([entry({ access: { antumi: [], network: ['http://a.dev'], files: [], processes: [] } })])), /https origins/)
+  assert.match(problems(index([entry({ access: { antumi: [], network: [], files: [{ path: '/x', mode: 'exec' }], processes: [] } })])), /access\.files/)
+  assert.match(problems(index([entry({ code: false, access: { antumi: [], network: [], files: [], processes: ['git'] } })])), /without code/)
+  assert.match(problems(index([entry({ access: { antumi: [], network: [], files: [], processes: [], extra: [] } })])), /unknown field extra/)
+})
+
+test('flagged versions are validated and sorted', () => {
+  const flag = (overrides) => ({ id: 'acme.demo', versions: ['1.0.0'], reason: 'r', reasonEn: 'r', ...overrides })
+  assert.match(problems(index([], [flag({ versions: [] })])), /versions/)
+  assert.match(problems(index([], [flag({ versions: ['x'] })])), /versions/)
+  assert.match(problems(index([], [flag({ reason: '' })])), /reason/)
+  assert.match(problems(index([], [flag(), flag()])), /unique/)
+  assert.match(problems(index([], [flag({ id: 'acme.b' }), flag({ id: 'acme.a' })])), /sorted/)
+})
+
+test('networkFromSettings may only be true', () => {
+  const access = (extra) => ({ antumi: [], network: [], files: [], processes: [], ...extra })
+  assert.equal(problems(index([entry({ access: access({ networkFromSettings: true }) })])), '')
+  assert.match(problems(index([entry({ access: access({ networkFromSettings: false }) })])), /networkFromSettings/)
+})

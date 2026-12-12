@@ -1,0 +1,51 @@
+name: Market scan
+# Scans every plugin version a pull request lists. Plain pull_request, never pull_request_target: a pull
+# request from a fork runs with a read-only token and no secrets. Nothing downloaded is executed or built;
+# the ZIP is only read in memory by market/scan.mjs.
+on:
+  pull_request:
+    paths:
+      - market/plugins.json
+permissions:
+  contents: read
+concurrency:
+  group: market-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The scripts come from the base branch, so a pull request cannot change the scan it is judged by.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      # The proposed index is read as data only; nothing in this checkout is run.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: proposed
+          persist-credentials: false
+          sparse-checkout: market/plugins.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Scan changed entries
+        run: node market/pr-review.mjs market/plugins.json proposed/market/plugins.json market-scan
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f market-scan/summary.md ]; then
+            head -c 900000 market-scan/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-scan
+          path: market-scan/
+          if-no-files-found: ignore

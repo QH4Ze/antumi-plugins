@@ -11,9 +11,9 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces",
-    "test": "node --test scripts/*.test.mjs && npm test --workspaces",
+    "test": "node --test scripts/*.test.mjs market/*.test.mjs && npm test --workspaces",
     "build": "npm run build --workspaces",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "26.6.2",

@@ -1,0 +1,290 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { transformSync } from 'esbuild'
+import { zipSync, strToU8 } from 'fflate'
+import { PackageError } from './plugin-archive.mjs'
+import { RULES, RULE_SET, scanPackage } from './scan.mjs'
+import { packageOf } from './fixture-packages.mjs'
+
+const run = promisify(execFile)
+const rulesOf = (report) => report.findings.map((f) => f.rule)
+const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs': code }, manifest), options)
+const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
+
+test('every rule has a block or review severity and the rule set is versioned', () => {
+  assert.equal(RULE_SET, 1)
+  for (const [id, [severity, message]] of Object.entries(RULES)) {
+    assert.match(id, /^[a-z]+\/[a-z-]+$/)
+    assert.ok(severity === 'block' || severity === 'review', id)
+    assert.ok(message.length > 10, id)
+  }
+})
+
+test('a clean code plugin and a clean data pack pass', () => {
+  const code = scan('const r = await fetch("https://api.acme.dev/v1/items")\nconsole.log(r.status)\n', { env: ['ACME_TOKEN'], ...access({ network: ['https://api.acme.dev'] }) })
+  assert.equal(code.verdict, 'clean')
+  assert.equal(code.ruleSet, RULE_SET)
+  assert.equal(code.package.sha256.length, 64)
+  const pack = scanPackage(packageOf({ 'skills/a/SKILL.md': '# a' }, { entry: null, contributes: { skills: [{ path: 'skills/a/SKILL.md' }] } }))
+  assert.equal(pack.verdict, 'clean')
+  assert.equal(pack.package.code, false)
+})
+
+test('package structure', () => {
+  const pack = (files, manifest) => rulesOf(scanPackage(packageOf(files, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }] }, ...manifest })))
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'tools.mjs': 'x' }), ['package/undeclared-code'])
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'srv.mjs': 'x' }, { contributes: { skills: [{ path: 'skills/a.md' }], mcpServers: [{ name: 's', main: 'srv.mjs' }] } }), [])
+  assert.deepEqual(pack({}), ['package/contributed-path-missing'])
+  assert.deepEqual(rulesOf(scanPackage(packageOf({ 'main.mjs': null }))), ['package/entry-missing'])
+  assert.ok(pack({ 'skills/a.md': 'x', '../evil.mjs': 'x' }).includes('package/path-escape'))
+  assert.ok(pack({ 'skills/a.md': 'x', 'a\\b': 'x' }).includes('package/path-escape'))
+  assert.ok(pack({ 'skills/a.md': 'x', '/abs': 'x' }).includes('package/path-escape'))
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'lib/a.node': 'x' }), ['package/native-binary'])
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'data.bin': Uint8Array.of(0x7f, 0x45, 0x4c, 0x46, 1, 1) }), ['package/native-binary'])
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'blob': Uint8Array.of(0xcf, 0xfa, 0xed, 0xfe, 7, 0) }), ['package/native-binary'])
+  const pe = new Uint8Array(0x100)
+  pe.set([0x4d, 0x5a], 0)
+  pe[0x3c] = 0x80
+  pe.set([0x50, 0x45, 0, 0], 0x80)
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'tool.dat': pe }), ['package/native-binary'])
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'run.sh': '#!/bin/sh' }), ['package/executable-file'])
+  assert.deepEqual(pack({ 'skills/a.md': 'x', 'page.html': '<script>x</script>' }), ['package/markup-script'])
+})
+
+test('symlinks and executable bits are found in the ZIP directory', () => {
+  const entries = {
+    'manifest.json': strToU8(JSON.stringify({ id: 'acme.demo', version: '1.0.0', engines: { antumi: '>=0.20.0' }, contributes: { skills: [{ path: 'a.md' }] } })),
+    'a.md': strToU8('x'),
+    link: [strToU8('/etc/passwd'), { os: 3, attrs: (0o120777 << 16) >>> 0 }],
+    tool: [strToU8('x'), { os: 3, attrs: (0o100755 << 16) >>> 0 }]
+  }
+  const report = scanPackage(zipSync(entries))
+  assert.deepEqual(rulesOf(report).sort(), ['package/executable-file', 'package/symlink'])
+})
+
+test('unreadable packages throw', () => {
+  assert.throws(() => scanPackage(new Uint8Array(10)), PackageError)
+  assert.throws(() => scanPackage(zipSync({ 'a.txt': strToU8('x') })), /manifest\.json is missing/)
+  assert.throws(() => scanPackage(zipSync({ 'manifest.json': strToU8('{') })), /not valid/)
+  assert.throws(() => scanPackage(packageOf({}, { access: { network: ['http://a.com'] } })), /access\.network/)
+  assert.throws(() => scanPackage(packageOf({}, { access: { antumi: [{ scope: 'root' }] } })), /known scope/)
+  assert.throws(() => scanPackage(packageOf({}, { contributes: { widgets: [{}] } })), /not a known kind/)
+  const many = Object.fromEntries(Array.from({ length: 2049 }, (_, i) => [`f${i}.txt`, strToU8('x')]))
+  assert.throws(() => scanPackage(zipSync({ ...many, 'manifest.json': strToU8('{}') })), /2048/)
+  assert.throws(() => scanPackage(zipSync({ 'big.txt': new Uint8Array(33 * 1024 * 1024) })), /32 MiB/)
+})
+
+test('a lying size in the ZIP directory is caught', () => {
+  const bytes = packageOf({ 'main.mjs': 'export const x = 1\n'.repeat(2000) })
+  const view = new DataView(bytes.buffer, bytes.byteOffset)
+  for (let i = 0; i < bytes.length - 30; i++) {
+    if (view.getUint32(i, true) === 0x02014b50 && view.getUint32(i + 24, true) > 1000) view.setUint32(i + 24, 10, true)
+    if (view.getUint32(i, true) === 0x04034b50 && view.getUint32(i + 22, true) > 1000) view.setUint32(i + 22, 10, true)
+  }
+  assert.throws(() => scanPackage(bytes), /does not match/)
+})
+
+test('code that does not parse, is minified or is obfuscated', () => {
+  assert.ok(rulesOf(scan('const = ;')).includes('code/parse-error'))
+  const readable = Array.from({ length: 60 }, (_, i) => `export function handler${i}(input) {\n  const value = input.items.map((item) => item.name + ${i})\n  return value.filter(Boolean)\n}\n`).join('\n')
+  assert.equal(scan(readable).verdict, 'clean')
+  const minified = transformSync(readable, { minify: true, format: 'esm' }).code
+  assert.ok(rulesOf(scan(minified)).includes('code/minified'))
+  const mangled = Array.from({ length: 8 }, (_, i) => `var _0x${(0x1a2b + i).toString(16)} = [${i}]\n`).join('')
+  assert.ok(rulesOf(scan(mangled + readable)).includes('code/obfuscated'))
+  const escaped = `const s = "${'\\x68\\x74\\x74\\x70'.repeat(40)}"\n` + readable
+  assert.ok(rulesOf(scan(escaped)).includes('code/obfuscated'))
+  const cjk = `export const label = "${'\\u8BF7\\u586B\\u5199'.repeat(200)}"\n` + readable
+  assert.equal(scan(cjk).verdict, 'clean')
+  const blob = scan(`export const data = "${'QUJD'.repeat(400)}"\n` + readable)
+  assert.deepEqual(rulesOf(blob), ['code/encoded-blob'])
+  assert.equal(blob.verdict, 'review')
+})
+
+test('dynamic code', () => {
+  const cases = {
+    'dynamic/eval': 'eval(input)',
+    'dynamic/function-constructor': 'const f = new Function("a", body)',
+    'dynamic/import': 'await import(name)',
+    'dynamic/require': 'require(name)',
+    'dynamic/vm': 'import vm from "node:vm"; vm.runInNewContext(x)',
+    'dynamic/webassembly': 'await WebAssembly.instantiate(bytes)',
+    'dynamic/process-binding': 'process.binding("fs")',
+    'dynamic/module-load': 'Module._load("x")'
+  }
+  for (const [rule, code] of Object.entries(cases)) assert.ok(rulesOf(scan(code)).includes(rule), rule)
+  assert.ok(rulesOf(scan('(0, eval)("x")')).includes('dynamic/eval'))
+  assert.ok(rulesOf(scan('__require(name)')).includes('dynamic/require'))
+  assert.deepEqual(rulesOf(scan('import("node:path"); require("path"); const x = { eval: 1 }')), [])
+})
+
+test('network hosts', () => {
+  const hosts = (code, manifest) => scan(code, manifest).findings.filter((f) => f.rule.startsWith('network/')).map((f) => `${f.rule} ${f.key.split('|')[2]}`)
+  assert.deepEqual(hosts('fetch("https://api.acme.dev/x")', access({ network: ['https://api.acme.dev'] })), [])
+  assert.deepEqual(hosts('fetch("https://api.acme.dev/x")'), ['network/undeclared-host https://api.acme.dev'])
+  // Origins match exactly: neither a parent domain nor another port is covered.
+  assert.deepEqual(hosts('fetch("https://acme.dev/x")', access({ network: ['https://api.acme.dev'] })), ['network/undeclared-host https://acme.dev'])
+  assert.deepEqual(hosts('fetch("https://api.acme.dev:8443/x")', access({ network: ['https://api.acme.dev'] })), ['network/undeclared-host https://api.acme.dev:8443'])
+  assert.deepEqual(hosts('fetch("https://api.acme.dev:443/x")', access({ network: ['https://api.acme.dev'] })), [])
+  assert.deepEqual(hosts('new WebSocket("wss://api.acme.dev/live")', access({ network: ['https://api.acme.dev'] })), [])
+  const site = { browserSites: [{ id: 'acme', origin: 'https://app.acme.dev', requestOrigins: ['https://cdn.acme.dev'], loginPath: '/login' }] }
+  assert.deepEqual(hosts('fetch("https://app.acme.dev/x"); fetch("https://cdn.acme.dev/y")', site), [])
+  assert.deepEqual(hosts('fetch("http://api.acme.dev/x")', access({ network: ['https://api.acme.dev'] })), ['network/plain-http http://api.acme.dev'])
+  assert.deepEqual(hosts('fetch("http://localhost:3000/x"); fetch("http://127.0.0.1/x"); fetch("https://example.com/")'), [])
+  assert.deepEqual(hosts('fetch(`https://${host}/x`)'), ['network/dynamic-host https://'])
+  assert.deepEqual(hosts('fetch(`https://api.acme.dev${path}`)', access({ network: ['https://api.acme.dev'] })), [])
+  assert.deepEqual(hosts('fetch(`http://localhost:${port}/x`)'), [])
+  // Documentation links and namespace identifiers are quiet or only a review.
+  assert.deepEqual(hosts('const m = "See https://docs.acme.dev/errors for details"'), ['network/mentioned-host https://docs.acme.dev'])
+  assert.deepEqual(hosts('const m = "See http://docs.acme.dev/errors for details"'), ['network/mentioned-plain-http http://docs.acme.dev'])
+  assert.deepEqual(hosts('const a = "http://www.w3.org/2000/svg", b = "https://json-schema.org/draft/schema", c = "http://x.org/a.dtd", d = "use http:// or https://"'), [])
+  assert.equal(scan('const m = "See https://docs.acme.dev/errors"').verdict, 'review')
+  // Template pieces after the head are not read, string pieces are.
+  assert.deepEqual(hosts('const a = `${base}/v1`, b = "ht" + "tp://x.dev"'), [])
+  const remote = scanPackage(packageOf({}, { contributes: { mcpServers: [{ name: 'r', url: 'https://mcp.acme.dev/sse' }] } }))
+  assert.deepEqual(remote.findings.map((f) => f.rule), ['network/undeclared-host'])
+  const declared = scanPackage(packageOf({}, { contributes: { mcpServers: [{ name: 'r', url: 'https://mcp.acme.dev/sse' }] }, ...access({ network: ['https://mcp.acme.dev'] }) }))
+  assert.equal(declared.verdict, 'clean')
+})
+
+test('processes, files and raw sockets, in every import form', () => {
+  const forms = {
+    'process/undeclared': ['import cp from "node:child_process"', 'import { fork } from "child_process"', 'const cp = require("child_process")', 'const cp = __require("node:child_process")', 'const cp = await import("worker_threads")', 'export * from "cluster"', 'process.getBuiltinModule("child_process")', 'createRequire(import.meta.url)("child_process")'],
+    'files/undeclared': ['import fs from "fs"', 'import { readFile } from "node:fs/promises"', 'const fs = __require("fs")', 'const fs = await import("fs/promises")'],
+    'network/raw-socket': ['import net from "node:net"', 'const t = require("tls")']
+  }
+  for (const [rule, list] of Object.entries(forms)) for (const code of list) assert.ok(rulesOf(scan(code)).includes(rule), code)
+  const declared = access({ processes: ['git'], files: [{ path: '~/.acme', mode: 'read' }] })
+  assert.deepEqual(rulesOf(scan('import cp from "node:child_process"; import fs from "node:fs/promises"', declared)), [])
+  assert.deepEqual(rulesOf(scan('import path from "node:path"; import { createHash } from "crypto"')), [])
+})
+
+test('environment variables', () => {
+  const env = (code, manifest) => scan(code, manifest).findings.filter((f) => f.rule.startsWith('env/')).map((f) => `${f.rule} ${f.key.split('|')[2]}`)
+  assert.deepEqual(env('const t = process.env.ACME_TOKEN', { env: ['ACME_TOKEN'] }), [])
+  assert.deepEqual(env('const t = process.env.ACME_TOKEN'), ['env/undeclared ACME_TOKEN'])
+  assert.deepEqual(env('const t = process.env["ACME_TOKEN"]'), ['env/undeclared ACME_TOKEN'])
+  assert.deepEqual(env('const { A, B: b } = process.env'), ['env/undeclared A', 'env/undeclared B'])
+  assert.deepEqual(env('process.env.NODE_ENV'), ['env/runtime-variable NODE_ENV'])
+  assert.deepEqual(env('process.env[name]'), ['env/dynamic-read dynamic'])
+  assert.deepEqual(env('const all = { ...process.env }'), ['env/whole-object whole'])
+  assert.deepEqual(env('Object.keys(process.env)'), ['env/whole-object whole'])
+  assert.deepEqual(env('const e = options.env ?? process.env'), ['env/whole-object whole'])
+  assert.deepEqual(env('process.env.ACME_TOKEN = "x"'), [])
+})
+
+test('the manifest must equal the index entry', () => {
+  const entry = { id: 'acme.demo', version: '1.0.0', code: true, contributes: ['sources'], access: { antumi: [], network: ['https://api.acme.dev'], files: [], processes: [] } }
+  const manifest = access({ network: ['https://api.acme.dev'] })
+  assert.equal(scan('x', manifest, { indexEntry: entry }).verdict, 'clean')
+  const wrong = scan('x', manifest, { indexEntry: { ...entry, version: '1.0.1', code: false, access: { ...entry.access, network: [] } } })
+  assert.deepEqual(rulesOf(wrong), ['index/mismatch', 'index/mismatch', 'index/mismatch'])
+  assert.equal(wrong.verdict, 'blocked')
+})
+
+test('a new version is compared with the previous one', () => {
+  const before = packageOf({ 'main.mjs': 'import path from "node:path"; fetch("https://api.acme.dev/x")' }, { env: ['A'], ...access({ network: ['https://api.acme.dev'], antumi: [{ scope: 'tasks:read' }] }) })
+  const same = scanPackage(packageOf({ 'main.mjs': 'import path from "node:path"; fetch("https://api.acme.dev/y")', 'extra.md': 'x' }, { version: '1.0.1', env: ['A'], ...access({ network: ['https://api.acme.dev'], antumi: [{ scope: 'tasks:read' }] }) }), { previous: before })
+  assert.equal(same.accessWidened, false)
+  assert.equal(same.verdict, 'clean')
+  assert.deepEqual(same.previous.filesAdded, ['extra.md'])
+  assert.equal(same.previous.version, '1.0.0')
+  const wider = scanPackage(packageOf({ 'main.mjs': 'import cp from "node:child_process"; fetch("https://api.acme.dev/x"); fetch("https://other.dev/")' }, { env: ['A', 'B'], ...access({ network: ['https://api.acme.dev', 'https://other.dev'], antumi: [{ scope: 'tasks:read' }, { scope: 'tasks:write' }], processes: ['git'], files: [{ path: '~/x', mode: 'write' }] }) }), { previous: before })
+  assert.equal(wider.accessWidened, true)
+  assert.deepEqual(wider.previous.accessAdded.antumi, ['tasks:write'])
+  assert.deepEqual(wider.previous.accessAdded.network, ['https://other.dev'])
+  assert.deepEqual(wider.previous.accessAdded.processes, ['git'])
+  assert.deepEqual(wider.previous.accessAdded.env, ['B'])
+  assert.deepEqual(wider.previous.newModules, ['child_process'])
+  assert.deepEqual(wider.previous.newHosts, ['https://other.dev'])
+  const other = scanPackage(packageOf({}, { id: 'acme.other' }), { previous: before })
+  assert.ok(rulesOf(other).includes('index/previous-mismatch'))
+  // A pack that gains code widens access even though no list grew.
+  const pack = packageOf({ 'a.md': 'x' }, { entry: null, contributes: { skills: [{ path: 'a.md' }] } })
+  const grown = packageOf({ 'a.md': 'x', 'main.mjs': 'export {}' }, { contributes: { skills: [{ path: 'a.md' }] } })
+  assert.equal(scanPackage(grown, { previous: pack }).accessWidened, true)
+})
+
+test('review findings already in the previous version do not need a person again', () => {
+  const code = 'const e = { ...process.env }\n'
+  const first = scan(code)
+  assert.equal(first.verdict, 'review')
+  const again = scanPackage(packageOf({ 'main.mjs': code + 'export const more = 1\n' }, { version: '1.0.1' }), { previous: packageOf({ 'main.mjs': code }) })
+  assert.equal(again.verdict, 'clean')
+  assert.equal(again.summary.knownReview, 1)
+  const worse = scanPackage(packageOf({ 'main.mjs': code + 'const m = "See https://docs.acme.dev/e"\n' }, { version: '1.0.1' }), { previous: packageOf({ 'main.mjs': code }) })
+  assert.equal(worse.verdict, 'review')
+})
+
+test('findings carry short excerpts, never whole files', () => {
+  const long = 'eval("' + 'a'.repeat(5000) + '")'
+  const finding = scan(long).findings.find((f) => f.rule === 'dynamic/eval')
+  assert.ok(finding.excerpt.length <= 120)
+  assert.equal(finding.line, 1)
+  const lines = scan('const a = 1\n\n\neval(x)\n').findings[0]
+  assert.equal(lines.line, 4)
+})
+
+test('the command line reports the verdict through its exit code and files', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'market-scan-'))
+  const cli = new URL('./scan.mjs', import.meta.url).pathname
+  const call = (...args) => run(process.execPath, [cli, ...args]).then((r) => ({ code: 0, ...r }), (e) => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }))
+  await writeFile(path.join(dir, 'clean.zip'), packageOf())
+  await writeFile(path.join(dir, 'bad.zip'), packageOf({ 'main.mjs': 'eval(x)' }))
+  await writeFile(path.join(dir, 'broken.zip'), 'nope')
+  const json = path.join(dir, 'r.json')
+  const markdown = path.join(dir, 'r.md')
+  assert.equal((await call(path.join(dir, 'clean.zip'))).code, 0)
+  const bad = await call(path.join(dir, 'bad.zip'), '--json', json, '--markdown', markdown, '--previous', path.join(dir, 'clean.zip'))
+  assert.equal(bad.code, 1)
+  assert.match(bad.stdout, /blocked/)
+  const report = JSON.parse(await readFile(json, 'utf8'))
+  assert.equal(report.verdict, 'blocked')
+  assert.equal(report.ruleSet, RULE_SET)
+  const text = await readFile(markdown, 'utf8')
+  assert.match(text, /^## Scan: acme\.demo 1\.0\.0\n\n\*\*Blocked/)
+  assert.match(text, /### Findings[\s\S]*dynamic\/eval[\s\S]*### Access it asks for[\s\S]*### Since the previous version/)
+  assert.equal((await call(path.join(dir, 'broken.zip'))).code, 2)
+  assert.equal((await call(path.join(dir, 'missing.zip'))).code, 2)
+  assert.equal((await call()).code, 2)
+  const entry = JSON.stringify({ id: 'acme.demo', version: '9.9.9', code: true, contributes: ['sources'], access: { antumi: [], network: [], files: [], processes: [] } })
+  assert.equal((await call(path.join(dir, 'clean.zip'), '--index-entry', entry)).code, 1)
+})
+
+const plugins = new URL('../plugins/', import.meta.url).pathname
+const built = existsSync(plugins) ? readdirSync(plugins).flatMap((slug) => (existsSync(`${plugins}${slug}/dist`) ? readdirSync(`${plugins}${slug}/dist`).filter((n) => n.endsWith('.zip')).map((n) => `${plugins}${slug}/dist/${n}`) : [])) : []
+
+test('none of the real built plugins trips a readable-code rule', { skip: built.length ? false : 'run npm run build first' }, () => {
+  assert.equal(built.length, 8)
+  for (const zip of built) {
+    const report = scanPackage(new Uint8Array(readFileSync(zip)))
+    const code = report.findings.filter((f) => f.rule.startsWith('code/') || f.rule.startsWith('dynamic/') || f.rule.startsWith('package/'))
+    assert.deepEqual(code, [], zip)
+  }
+})
+
+test('networkFromSettings is validated, compared with the index and counts as new access', () => {
+  assert.throws(() => scanPackage(packageOf({}, access({ networkFromSettings: false }))), /networkFromSettings/)
+  const settings = access({ networkFromSettings: true })
+  assert.equal(scan('x', settings).access.networkFromSettings[0], 'true')
+  const entry = { id: 'acme.demo', version: '1.0.0', code: true, contributes: ['sources'], access: { antumi: [], network: [], files: [], processes: [] } }
+  assert.deepEqual(rulesOf(scan('x', settings, { indexEntry: entry })), ['index/mismatch'])
+  assert.equal(scan('x', settings, { indexEntry: { ...entry, access: { ...entry.access, networkFromSettings: true } } }).verdict, 'clean')
+  // It does not cover hosts written in the code.
+  assert.deepEqual(rulesOf(scan('fetch("https://api.acme.dev/x")', settings)), ['network/undeclared-host'])
+  const before = packageOf({}, access({}))
+  assert.equal(scanPackage(packageOf({}, { version: '1.0.1', ...settings }), { previous: before }).accessWidened, true)
+})
+
+test('a previous version with no access field is only widened by new Antumi scopes', () => {
+  const before = packageOf({}, { access: null })
+  const declared = (extra) => scanPackage(packageOf({}, { version: '1.0.1', ...access(extra) }), { previous: before })
+  assert.equal(declared({ network: ['https://api.acme.dev'], files: [{ path: '~/x', mode: 'read' }], processes: ['git'], networkFromSettings: true }).accessWidened, false)
+  assert.equal(declared({ antumi: [{ scope: 'tasks:read' }] }).accessWidened, true)
+})

@@ -1,0 +1,308 @@
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { builtinModules } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
+import { analyzeSource, readability } from './code-facts.mjs'
+import { parseScripts } from './js-syntax.mjs'
+import { accessItems, contributedPaths, contributionKinds, declaredOrigins, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { renderMarkdown } from './scan-report.mjs'
+
+// Bump when a rule is added, removed or changes what it flags; the index records it per version.
+export const RULE_SET = 1
+
+export const RULES = {
+  'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
+  'package/symlink': ['block', 'A symbolic link in the package'],
+  'package/native-binary': ['block', 'A native binary, library or WebAssembly module'],
+  'package/executable-file': ['block', 'An executable or shell script file'],
+  'package/entry-missing': ['block', 'The declared entry file is not in the package'],
+  'package/undeclared-code': ['block', 'JavaScript in a package that declares no entry and no MCP server for it'],
+  'package/contributed-path-missing': ['block', 'A path the manifest contributes is not in the package'],
+  'package/markup-script': ['review', 'A page or image holds a <script> that this scan does not read'],
+  'code/parse-error': ['block', 'JavaScript that does not parse'],
+  'code/minified': ['block', 'Minified code: lines far longer than hand-written or bundled source'],
+  'code/obfuscated': ['block', 'Obfuscated code: mangled names, escaped ASCII strings or symbol-only code'],
+  'code/encoded-blob': ['review', 'A very large base64-looking string literal'],
+  'dynamic/eval': ['block', 'eval() builds code at run time'],
+  'dynamic/function-constructor': ['block', 'The Function constructor builds code at run time'],
+  'dynamic/vm': ['block', 'Imports the vm module'],
+  'dynamic/webassembly': ['block', 'Compiles or instantiates WebAssembly'],
+  'dynamic/process-binding': ['block', 'Reaches into process internals (binding, dlopen)'],
+  'dynamic/module-load': ['block', 'Loads a module through Module._load'],
+  'dynamic/import': ['review', 'import() with an argument that is not a string literal'],
+  'dynamic/require': ['review', 'require() with an argument that is not a string literal'],
+  'network/undeclared-host': ['block', 'A host the code talks to is not in access.network or browserSites'],
+  'network/mentioned-host': ['review', 'A host named inside a longer string is not declared'],
+  'network/plain-http': ['block', 'A plain http:// or ws:// host other than localhost'],
+  'network/mentioned-plain-http': ['review', 'A plain http:// host named inside a longer string'],
+  'network/dynamic-host': ['review', 'A URL whose host is assembled at run time'],
+  'network/raw-socket': ['block', 'Imports net, tls, dgram, dns or http2, which no origin list can bound'],
+  'process/undeclared': ['block', 'Imports child_process, worker_threads or cluster without access.processes'],
+  'files/undeclared': ['block', 'Imports fs without access.files'],
+  'env/undeclared': ['block', 'Reads an environment variable the manifest does not list'],
+  'env/runtime-variable': ['review', 'Reads a common runtime variable the manifest does not list'],
+  'env/dynamic-read': ['block', 'Reads process.env with a name computed at run time'],
+  'env/whole-object': ['review', 'Uses process.env as a whole: spread, iteration, aliasing or passing it on'],
+  'index/mismatch': ['block', 'The manifest does not match the index entry'],
+  'index/previous-mismatch': ['block', 'The previous package is another plugin']
+}
+
+const SCRIPT = /\.(?:mjs|cjs|js)$/i
+const NATIVE_EXT = /\.(?:node|dll|so|dylib|exe|wasm)$/i
+const EXECUTABLE_EXT = /\.(?:sh|bash|zsh|bat|cmd|ps1|command|com|msi|scr)$/i
+const MARKUP = /\.(?:html?|svg)$/i
+const PROCESS_MODULES = new Set(['child_process', 'worker_threads', 'cluster'])
+const SOCKET_MODULES = new Set(['net', 'tls', 'dgram', 'dns', 'dns/promises', 'http2'])
+const RUNTIME_ENV = /^(?:NODE_ENV|NODE_DEBUG|NO_COLOR|FORCE_COLOR|TERM|COLORTERM|CI|TZ|DEBUG|(?:HTTPS?|ALL|NO)_PROXY)$/i
+// Hosts that identify a standard, never a service to call; nothing can be sent to them and read back.
+const REFERENCE_HOSTS = /(?:^|\.)(?:w3\.org|json-schema\.org|spec\.whatwg\.org|ietf\.org|rfc-editor\.org|ecma-international\.org|tc39\.es|developer\.mozilla\.org|xmlsoap\.org|openxmlformats\.org|purl\.org)$/
+const RESERVED_HOSTS = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost)$/
+const BUILTINS = new Set(builtinModules)
+
+export const THRESHOLDS = {
+  minifiedAverageLine: 200,
+  minifiedMinBytes: 1024,
+  minifiedLongLineShare: 0.5,
+  escapedAsciiShare: 0.05,
+  mangledNames: 5,
+  symbolOnlyShare: 0.8,
+  blobLength: 1024
+}
+
+const isLoopback = (host) => host === 'localhost' || host.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '[::1]' || host === '0.0.0.0'
+const isBuiltin = (name) => BUILTINS.has(name) || BUILTINS.has(name.split('/')[0])
+
+function originOf(url) {
+  try {
+    const scheme = url.scheme === 'wss' ? 'https' : url.scheme === 'ws' ? 'http' : url.scheme
+    return new URL(`${scheme}://${url.host}${url.port && url.port !== 'dynamic' ? ':' + url.port : ''}`).origin
+  } catch {
+    return `${url.scheme}://${url.host}`
+  }
+}
+
+function covered(url, origins) {
+  if (url.port === 'dynamic') {
+    const scheme = url.scheme === 'wss' ? 'https' : url.scheme === 'ws' ? 'http' : url.scheme
+    return [...origins].some((origin) => URL.canParse(origin) && new URL(origin).protocol === `${scheme}:` && new URL(origin).hostname === url.host)
+  }
+  return origins.has(originOf(url))
+}
+
+// Whether a URL is worth a finding at all, and as what.
+function ignorable(url) {
+  if (url.dynamic) return false
+  if (isLoopback(url.host) || RESERVED_HOSTS.test(url.host) || REFERENCE_HOSTS.test(url.host)) return true
+  // DTD and schema identifiers name a document type, they are not fetched.
+  return /\.(?:dtd|xsd|rng)$/i.test(url.path)
+}
+
+function analyze(bytes) {
+  const archive = readArchive(bytes)
+  const { entries, contents } = archive
+  const manifestBytes = contents.get('manifest.json')
+  if (!manifestBytes) throw new PackageError('manifest.json is missing at the root of the package')
+  const read = readManifest(manifestBytes)
+  if (!read.manifest) throw new PackageError(`manifest.json is invalid: ${read.errors.join('; ')}`)
+  const manifest = read.manifest
+
+  const findings = new Map()
+  const add = (rule, { file = '', line = 0, excerpt = '', detail } = {}) => {
+    const key = `${rule}|${file}|${detail ?? excerpt}`
+    const existing = findings.get(key)
+    if (existing) return void existing.count++
+    findings.set(key, { rule, severity: RULES[rule][0], message: RULES[rule][1], file, line, excerpt: excerpt.slice(0, 120), count: 1, key })
+  }
+
+  // Package structure.
+  const names = new Set(entries.filter((e) => !e.directory).map((e) => e.name))
+  for (const entry of entries) {
+    if (!isSafePath(entry.name.replace(/\/$/, ''))) add('package/path-escape', { file: entry.name.slice(0, 120), detail: entry.name })
+    else if (entry.symlink) add('package/symlink', { file: entry.name })
+    else if (!entry.directory) {
+      if (NATIVE_EXT.test(entry.name)) add('package/native-binary', { file: entry.name })
+      else if (EXECUTABLE_EXT.test(entry.name) || entry.executable) add('package/executable-file', { file: entry.name })
+      else if (hasNativeMagic(contents.get(entry.name))) add('package/native-binary', { file: entry.name, excerpt: 'native executable header' })
+    }
+  }
+  if (manifest.entry && !names.has(manifest.entry.main)) add('package/entry-missing', { file: manifest.entry.main })
+  for (const path of contributedPaths(manifest)) if (!names.has(path)) add('package/contributed-path-missing', { file: path })
+  const allowedScripts = new Set([...(manifest.entry ? [manifest.entry.main] : []), ...mcpMains(manifest)])
+  if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name)) add('package/undeclared-code', { file: name })
+  for (const [name, data] of contents) {
+    if (MARKUP.test(name) && /<script[\s>]/i.test(new TextDecoder().decode(data))) add('package/markup-script', { file: name })
+  }
+
+  // Code.
+  const scripts = new Map([...contents].filter(([name]) => SCRIPT.test(name)))
+  const parsed = parseScripts(scripts)
+  const origins = declaredOrigins(manifest)
+  const facts = { hosts: new Set(), modules: new Set(), env: new Set() }
+  for (const [file, { file: tree, text, errors }] of parsed) {
+    const first = errors[0]
+    if (first) add('code/parse-error', { file, line: lineAt(text, first.pos), excerpt: first.text })
+    const shape = readability(text)
+    const t = THRESHOLDS
+    if ((shape.bytes >= t.minifiedMinBytes && shape.averageLine > t.minifiedAverageLine) || shape.longLineShare > t.minifiedLongLineShare) add('code/minified', { file, excerpt: `average line ${shape.averageLine} chars, longest ${shape.longest}` })
+    if (shape.mangledNames >= t.mangledNames || shape.escapeShare > t.escapedAsciiShare || shape.symbolOnlyShare > t.symbolOnlyShare) add('code/obfuscated', { file, excerpt: `${shape.mangledNames} _0x names, ${(shape.escapeShare * 100).toFixed(1)}% escaped ASCII` })
+    if (!tree) continue
+    const code = analyzeSource(tree, text)
+    if (code.longestBlob >= t.blobLength) add('code/encoded-blob', { file, excerpt: `${code.longStrings} base64-like string(s), longest ${code.longestBlob} chars` })
+    for (const d of code.dynamic) add(d.rule, { file, ...d })
+    for (const m of code.modules) {
+      facts.modules.add(m.module)
+      const base = m.module.split('/')[0]
+      if (m.module === 'vm' || m.module.startsWith('vm/')) add('dynamic/vm', { file, ...m, detail: m.module })
+      if (PROCESS_MODULES.has(base) && !manifest.access.processes.length) add('process/undeclared', { file, ...m, detail: m.module })
+      if (base === 'fs' && !manifest.access.files.length) add('files/undeclared', { file, ...m, detail: m.module })
+      if (SOCKET_MODULES.has(m.module)) add('network/raw-socket', { file, ...m, detail: m.module })
+    }
+    for (const e of code.env) {
+      if (e.kind === 'dynamic') add('env/dynamic-read', { file, ...e, detail: 'dynamic' })
+      else if (e.kind === 'whole') add('env/whole-object', { file, ...e, detail: 'whole' })
+      else {
+        facts.env.add(e.name)
+        if (!manifest.env.includes(e.name)) add(RUNTIME_ENV.test(e.name) ? 'env/runtime-variable' : 'env/undeclared', { file, ...e, detail: e.name })
+      }
+    }
+    for (const u of code.urls) network(add, facts, origins, u, { file, line: u.line, excerpt: u.excerpt })
+  }
+  for (const server of manifest.contributes.mcpServers ?? []) {
+    if (!server.url) continue
+    const u = new URL(server.url)
+    network(add, facts, origins, { scheme: 'https', host: u.hostname, port: u.port || null, own: true, dynamic: false, path: u.pathname }, { file: 'manifest.json', excerpt: `mcpServers ${server.name}: ${server.url}` })
+  }
+  return { archive, manifest, findings: [...findings.values()], facts, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
+function network(add, facts, origins, url, where) {
+  if (url.dynamic) return void add('network/dynamic-host', { ...where, detail: `${url.scheme}://${url.host}` })
+  if (ignorable(url)) return
+  const origin = originOf(url)
+  facts.hosts.add(origin)
+  if (url.scheme === 'http' || url.scheme === 'ws') return void add(url.own ? 'network/plain-http' : 'network/mentioned-plain-http', { ...where, detail: origin })
+  if (!covered(url, origins)) add(url.own ? 'network/undeclared-host' : 'network/mentioned-host', { ...where, detail: origin })
+}
+
+function hasNativeMagic(data) {
+  if (!data || data.length < 4) return false
+  const magic = ((data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]) >>> 0
+  if ([0x7f454c46, 0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe].includes(magic)) return true
+  if (data[0] === 0x4d && data[1] === 0x5a && data.length > 0x40) {
+    const at = data[0x3c] | (data[0x3d] << 8) | (data[0x3e] << 16)
+    return data[at] === 0x50 && data[at + 1] === 0x45 && data[at + 2] === 0 && data[at + 3] === 0
+  }
+  return false
+}
+
+function lineAt(text, pos) {
+  let line = 1
+  for (let i = text.indexOf('\n'); i >= 0 && i < pos; i = text.indexOf('\n', i + 1)) line++
+  return line
+}
+
+const sorted = (set) => [...set].sort()
+
+function compareWithIndex(manifest, entry, add) {
+  const wanted = { id: entry.id, version: entry.version, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
+  const actual = { id: manifest.id, version: manifest.version, code: !!manifest.entry, contributes: contributionKinds(manifest), access: indexAccess(manifest) }
+  for (const key of Object.keys(wanted)) {
+    if (JSON.stringify(wanted[key]) !== JSON.stringify(actual[key])) add('index/mismatch', { file: 'manifest.json', excerpt: `${key}: manifest ${JSON.stringify(actual[key])}, index ${JSON.stringify(wanted[key])}`, detail: key })
+  }
+}
+
+// Scans a package and, if given, an older one to say what has changed. Returns the report.
+export function scanPackage(bytes, { previous, indexEntry } = {}) {
+  const current = analyze(bytes)
+  const add = (rule, where) => {
+    const key = `${rule}|${where.file ?? ''}|${where.detail ?? where.excerpt ?? ''}`
+    current.findings.push({ rule, severity: RULES[rule][0], message: RULES[rule][1], file: where.file ?? '', line: where.line ?? 0, excerpt: (where.excerpt ?? '').slice(0, 120), count: 1, key })
+  }
+  if (indexEntry) compareWithIndex(current.manifest, indexEntry, add)
+
+  let comparison
+  if (previous) {
+    const before = analyze(previous)
+    if (before.manifest.id !== current.manifest.id) add('index/previous-mismatch', { file: 'manifest.json', excerpt: `${before.manifest.id} is not ${current.manifest.id}` })
+    const known = new Set(before.findings.map((f) => f.key))
+    for (const f of current.findings) f.known = known.has(f.key)
+    comparison = compare(before, current)
+  }
+
+  const findings = current.findings.sort((a, b) => a.rule.localeCompare(b.rule) || a.file.localeCompare(b.file) || a.line - b.line)
+  const blocking = findings.filter((f) => f.severity === 'block')
+  const review = findings.filter((f) => f.severity === 'review' && !f.known)
+  return {
+    ruleSet: RULE_SET,
+    verdict: blocking.length ? 'blocked' : review.length ? 'review' : 'clean',
+    accessWidened: comparison?.accessWidened ?? false,
+    summary: { block: blocking.length, review: review.length, knownReview: findings.filter((f) => f.severity === 'review' && f.known).length },
+    package: { id: current.manifest.id, version: current.manifest.version, name: current.manifest.name ?? null, code: !!current.manifest.entry, contributes: contributionKinds(current.manifest), files: current.archive.entries.filter((e) => !e.directory).length, bytes: bytes.length, sha256: current.sha256 },
+    // The part of an index entry that comes from the package itself.
+    indexEntry: { code: !!current.manifest.entry, contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest) },
+    access: accessItems(current.manifest),
+    detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env) },
+    previous: comparison ?? null,
+    findings
+  }
+}
+
+function compare(before, after) {
+  const a = accessItems(before.manifest)
+  const b = accessItems(after.manifest)
+  const added = {}
+  const removed = {}
+  // A plugin that declared no access at all had undeclared access before: declaring network, files or
+  // programs for the first time is not a widening, only new Antumi scopes are.
+  const declaring = ['network', 'files', 'processes', 'networkFromSettings']
+  const widening = {}
+  for (const key of Object.keys(b)) {
+    added[key] = b[key].filter((x) => !a[key].includes(x))
+    removed[key] = a[key].filter((x) => !b[key].includes(x))
+    widening[key] = added[key].length > 0 && !(!before.manifest.hasAccess && declaring.includes(key))
+  }
+  const diff = (x, y) => sorted(x).filter((item) => !y.has(item))
+  const files = (r) => new Set(r.archive.entries.filter((e) => !e.directory).map((e) => e.name))
+  const capability = (m) => /^(?:child_process|worker_threads|cluster|fs|vm|net|tls|dgram|dns|http2)(?:\/|$)/.test(m)
+  const newModules = diff(after.facts.modules, before.facts.modules)
+  return {
+    version: before.manifest.version,
+    accessAdded: added,
+    accessRemoved: removed,
+    newHosts: diff(after.facts.hosts, before.facts.hosts),
+    newModules,
+    newEnv: diff(after.facts.env, before.facts.env),
+    filesAdded: diff(files(after), files(before)),
+    filesRemoved: diff(files(before), files(after)),
+    accessWidened: Object.values(widening).some(Boolean) || newModules.some(capability)
+  }
+}
+
+async function main(argv) {
+  const options = { positional: [] }
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith('--')) options[argv[i].slice(2)] = argv[++i]
+    else options.positional.push(argv[i])
+  }
+  if (options.positional.length !== 1) {
+    console.error('usage: node market/scan.mjs <plugin.zip> [--previous <older.zip>] [--index-entry <json>] [--json out.json] [--markdown out.md]')
+    return 2
+  }
+  try {
+    const bytes = new Uint8Array(await readFile(options.positional[0]))
+    const previous = options.previous ? new Uint8Array(await readFile(options.previous)) : undefined
+    const indexEntry = options['index-entry'] ? JSON.parse(options['index-entry'].trim().startsWith('{') ? options['index-entry'] : await readFile(options['index-entry'], 'utf8')) : undefined
+    const report = scanPackage(bytes, { previous, indexEntry })
+    if (options.json) await writeFile(options.json, JSON.stringify(report, null, 2) + '\n')
+    if (options.markdown) await writeFile(options.markdown, renderMarkdown(report))
+    console.log(`${report.package.id} ${report.package.version}: ${report.verdict} (${report.summary.block} block, ${report.summary.review} review${report.accessWidened ? ', access widened' : ''})`)
+    return report.verdict === 'clean' ? 0 : 1
+  } catch (error) {
+    // Anything unexpected also fails closed with 2 rather than passing as findings or as clean.
+    console.error(`${error instanceof PackageError || error instanceof SyntaxError || error?.code === 'ENOENT' ? 'invalid package' : 'scan failed'}: ${error.message}`)
+    return 2
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2))
