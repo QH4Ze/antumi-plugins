@@ -44,7 +44,7 @@
 
 ## 独立开发
 
-要求 Node >=22.13。SDK 已放在 `../../vendor/antumi-plugin-sdk-0.5.0.tgz`，不依赖 Antumi 源码或私有 workspace 包：
+要求 Node >=22.13。SDK 是 npm 上的 `@antumi/plugin-sdk`，不依赖 Antumi 源码或私有 workspace 包：
 
 ```sh
 # 在仓库根目录安装

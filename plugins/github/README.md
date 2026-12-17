@@ -46,7 +46,7 @@ Antumi 只保存本仓库的推荐信息，用户点击安装时从 GitHub Relea
 
 ## 独立开发
 
-要求 Node >=22.13。仓库带有 SDK 包 `../../vendor/antumi-plugin-sdk-0.1.4.tgz`，无需等待 SDK 首次发布到 npm：
+要求 Node >=22.13。SDK 是 npm 上的 `@antumi/plugin-sdk`，由根目录的锁文件固定：
 
 ```sh
 # 在仓库根目录安装

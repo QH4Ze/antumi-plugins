@@ -39,7 +39,7 @@ npm run check --workspace antumi-plugin-jira
 
 ## SDK 与发布
 
-`../../vendor/antumi-plugin-sdk-0.1.1.tgz` 是可独立安装的 SDK，包含图片传输支持；无需 Antumi 源码或其他本地仓库。设置字段只在 `manifest.json` 定义。更新 SDK 时同时更新依赖和锁文件。
+SDK 是 npm 上的 `@antumi/plugin-sdk`，包含图片传输支持；无需 Antumi 源码或其他本地仓库。设置字段只在 `manifest.json` 定义。更新 SDK 时同时更新依赖和锁文件。
 
 ## GitHub 分发
 

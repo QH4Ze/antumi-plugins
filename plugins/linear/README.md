@@ -31,7 +31,7 @@
 
 ## 独立开发
 
-要求 Node >=22.13。仓库包含打包好的 SDK（`../../vendor/antumi-plugin-sdk-0.5.0.tgz`），无需克隆 Antumi，无需等待 SDK 的 npm 首次发布：
+要求 Node >=22.13。SDK 是 npm 上的 `@antumi/plugin-sdk`，无需克隆 Antumi：
 
 ```sh
 # 在仓库根目录安装

@@ -27,7 +27,7 @@ npm run build --workspace antumi-plugin-github
 
 `npm run check` 执行所有插件的类型检查、模拟 API 测试、发布脚本测试和构建。每个插件生成 `plugins/<slug>/dist/plugin/` 和 `plugins/<slug>/dist/antumi-plugin-<slug>-<version>.zip`。ZIP 包含 SDK 和所有运行依赖，用户安装时无需安装 Node 或 npm。
 
-依赖由根目录 package-lock.json 锁定。SDK 包集中在 vendor/；Jira 沿用 0.1.1，其他插件沿用 0.1.0，合仓不改变现有运行依赖。构建使用固定 ZIP 时间戳。
+依赖由根目录 package-lock.json 锁定。SDK 是 npm 上的 `@antumi/plugin-sdk`，各插件在自己的 package.json 里写版本范围。构建使用固定 ZIP 时间戳。
 
 ## 安装与更新
 
