@@ -25,6 +25,9 @@ const isLabel = (value) => typeof value === 'string' && value.length >= 1 && val
 // translations: { en: { <key>? } } as the app reads it.
 const isTranslated = (value, key) => value === undefined || (isObject(value) && isObject(value.en) && (value.en[key] === undefined || isLabel(value.en[key])))
 const isText = (value, max = 4096) => typeof value === 'string' && value.length > 0 && value.length <= max
+// A plugin's or a page's icon as Antumi takes it: one SVG path on a 20px grid, path commands and
+// numbers only, never markup or an image address.
+export const isIcon = (value) => isObject(value) && Object.keys(value).length === 1 && typeof value.path === 'string' && value.path.length >= 1 && value.path.length <= 1024 && /^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(value.path)
 export const isHttpsOrigin = (value) => {
   try {
     const url = new URL(value)
@@ -64,6 +67,7 @@ export function readManifest(bytes) {
   if (!isObject(raw.engines) || !isText(raw.engines.antumi, 100)) fail('engines.antumi is required')
   if (raw.name !== undefined && !isText(raw.name, 200)) fail('name must be a non-empty string')
   if (raw.description !== undefined && !isText(raw.description, 2000)) fail('description must be a non-empty string')
+  if (raw.icon !== undefined && !isIcon(raw.icon)) fail('icon must be { path } holding SVG path commands and numbers only, up to 1024 characters')
 
   let entry = null
   if (raw.entry !== undefined) {
@@ -171,7 +175,7 @@ export function readManifest(bytes) {
     }
   }
   if (errors.length) return { errors }
-  return { manifest: { id: raw.id, version: raw.version, name: raw.name, description: raw.description, entry, contributes, browserSites, env, access, hasAccess: raw.access !== undefined } }
+  return { manifest: { id: raw.id, version: raw.version, name: raw.name, description: raw.description, icon: raw.icon === undefined ? undefined : { path: raw.icon.path }, entry, contributes, browserSites, env, access, hasAccess: raw.access !== undefined } }
 }
 
 export const contributionKinds = (manifest) => Object.keys(manifest.contributes).sort()

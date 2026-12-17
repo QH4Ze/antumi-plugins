@@ -63,6 +63,12 @@ test('author, tag, asset and version agree', () => {
   assert.match(problems(index([entry({ tag: 'v1.2.0/../x' })])), /valid release tag/)
 })
 
+test('an icon is optional and only the manifest\'s path form', () => {
+  assert.equal(problems(index([entry({ icon: { path: 'M4 10h12' } })])), '')
+  assert.match(problems(index([entry({ icon: { path: '<svg/>' } })])), /icon must be/)
+  assert.match(problems(index([entry({ icon: { path: 'M4 10', src: 'https://x.dev/a.png' } })])), /icon must be/)
+})
+
 test('sha256, scanned, contributes and access are strict', () => {
   assert.match(problems(index([entry({ sha256: 'A'.repeat(64) })])), /sha256/)
   assert.match(problems(index([entry({ sha256: 'a'.repeat(63) })])), /sha256/)

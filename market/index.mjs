@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { KINDS, SCOPES, isHttpsOrigin } from './manifest-contract.mjs'
+import { KINDS, SCOPES, isHttpsOrigin, isIcon } from './manifest-contract.mjs'
 
 export const OFFICIAL_REPOSITORY = 'flyhero/antumi-plugins'
 export const INDEX_URL = new URL('./plugins.json', import.meta.url)
 
-const ENTRY_KEYS = ['id', 'name', 'description', 'descriptionEn', 'author', 'repository', 'tagPrefix', 'tag', 'version', 'asset', 'sha256', 'code', 'contributes', 'access', 'scanned']
-const REQUIRED = ENTRY_KEYS.filter((key) => key !== 'tagPrefix')
+const ENTRY_KEYS = ['id', 'name', 'description', 'descriptionEn', 'author', 'repository', 'tagPrefix', 'tag', 'version', 'asset', 'sha256', 'code', 'contributes', 'access', 'scanned', 'icon']
+const REQUIRED = ENTRY_KEYS.filter((key) => key !== 'tagPrefix' && key !== 'icon')
 const ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
 const REPOSITORY = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/
@@ -66,6 +66,7 @@ function validateEntry(entry, at, errors) {
     if (!Array.isArray(processes) || !processes.every((i) => isText(i, 256))) fail('access.processes must be a list of program names')
     if (!entry.code && Array.isArray(processes) && processes.length) fail('a plugin without code cannot run programs')
   }
+  if (entry.icon !== undefined && !isIcon(entry.icon)) fail('icon must be the manifest\'s { path }: SVG path commands and numbers only, up to 1024 characters')
   const scanned = entry.scanned
   if (!isObject(scanned)) fail('scanned must be { at, rules }')
   else {

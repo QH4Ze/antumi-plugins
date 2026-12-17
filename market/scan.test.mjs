@@ -18,7 +18,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 4)
+  assert.equal(RULE_SET, 5)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -232,6 +232,21 @@ test('the manifest must equal the index entry', () => {
   const wrong = scan('x', manifest, { indexEntry: { ...entry, version: '1.0.1', code: false, access: { ...entry.access, network: [] } } })
   assert.deepEqual(rulesOf(wrong), ['index/mismatch', 'index/mismatch', 'index/mismatch'])
   assert.equal(wrong.verdict, 'blocked')
+})
+
+test('the index copies the manifest\'s icon, and must agree with it', () => {
+  const icon = { path: 'M4 10h12' }
+  const entry = { id: 'acme.demo', version: '1.0.0', code: true, contributes: ['sources'], access: { antumi: [], network: ['https://api.acme.dev'], files: [], processes: [] } }
+  const manifest = { ...access({ network: ['https://api.acme.dev'] }), icon }
+  const report = scan('x', manifest, { indexEntry: { ...entry, icon } })
+  assert.equal(report.verdict, 'clean')
+  assert.deepEqual(report.indexEntry.icon, icon)
+  assert.deepEqual(rulesOf(scan('x', manifest, { indexEntry: entry })), ['index/mismatch'])
+  assert.equal(scan('x', access({ network: ['https://api.acme.dev'] }), {}).indexEntry.icon, undefined)
+})
+
+test('a manifest whose icon is markup is an invalid package', () => {
+  assert.throws(() => scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: { path: '<svg onload="x"/>' } }), /icon/)
 })
 
 test('a new version is compared with the previous one', () => {

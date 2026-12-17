@@ -15,7 +15,7 @@ import { renderMarkdown } from './scan-report.mjs'
 // 3: a host of a declared site that the list does not name is a review, not a block.
 // 4: views, mentions, promptContext and shipped themes and palettes: a promptContext needs its two scopes,
 //    a theme or palette must pass the app's checks, and a frame's entry is held to a page's directory rules.
-export const RULE_SET = 4
+export const RULE_SET = 5
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -284,8 +284,8 @@ function lineAt(text, pos) {
 const sorted = (set) => [...set].sort()
 
 function compareWithIndex(manifest, entry, add) {
-  const wanted = { id: entry.id, version: entry.version, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
-  const actual = { id: manifest.id, version: manifest.version, code: hasCode(manifest), contributes: contributionKinds(manifest), access: indexAccess(manifest) }
+  const wanted = { id: entry.id, version: entry.version, icon: entry.icon ?? null, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
+  const actual = { id: manifest.id, version: manifest.version, icon: manifest.icon ?? null, code: hasCode(manifest), contributes: contributionKinds(manifest), access: indexAccess(manifest) }
   for (const key of Object.keys(wanted)) {
     if (JSON.stringify(wanted[key]) !== JSON.stringify(actual[key])) add('index/mismatch', { file: 'manifest.json', excerpt: `${key}: manifest ${JSON.stringify(actual[key])}, index ${JSON.stringify(wanted[key])}`, detail: key })
   }
@@ -319,7 +319,8 @@ export function scanPackage(bytes, { previous, indexEntry } = {}) {
     summary: { block: blocking.length, review: review.length, knownReview: findings.filter((f) => f.severity === 'review' && f.known).length },
     package: { id: current.manifest.id, version: current.manifest.version, name: current.manifest.name ?? null, code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), files: current.archive.entries.filter((e) => !e.directory).length, bytes: bytes.length, sha256: current.sha256 },
     // The part of an index entry that comes from the package itself.
-    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest) },
+    // icon: undefined where the manifest has none, so a release that drops it drops it from the entry.
+    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest), icon: current.manifest.icon },
     access: accessItems(current.manifest),
     detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env), hostMethods: sorted(current.facts.hostMethods), events: sorted(current.facts.events) },
     previous: comparison ?? null,
