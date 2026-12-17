@@ -6,10 +6,17 @@
 
 ## 提交一个插件
 
-1. 在自己的仓库按 Release 发布插件 ZIP（根目录有 `manifest.json`，通常带一个打包好的 `main.mjs`）。`manifest.json` 里用 `access` 如实声明它需要的权限、网络、文件和外部程序。
-2. 本地检查：`node market/scan.mjs 你的插件.zip`，退出码 0 表示干净，1 有发现，2 表示包本身无效。
-3. 向本仓库提 PR，在 `market/plugins.json` 的 `plugins` 里加一条（按 `id` 排序）。字段见下，`sha256` 用 `shasum -a 256` 计算，`scanned.rules` 填当前规则集版本。
-4. PR 上的 Market scan 工作流会按条目里的地址下载该 Release 资产，核对 SHA-256，扫描并把报告写进任务摘要，同时上传为产物。有 `block` 发现或元数据对不上时任务失败。
+先在自己的仓库按 Release 发布插件 ZIP：根目录有 `manifest.json`，写明 `name`、`description`（英文描述写在 `translations.en.description`），用 `access` 如实声明它需要的权限、网络、文件和外部程序；`version` 与标签一致（`1.0.0`、`v1.0.0` 或 `<前缀>1.0.0`），ZIP 名为 `<名称>-<version>.zip`。可先在本地扫描：`node market/scan.mjs 你的插件.zip`，退出码 0 表示干净，1 有发现，2 表示包本身无效。
+
+然后任选一种方式提交：
+
+1. **填表（推荐）**：打开[提交插件到插件市场](https://github.com/flyhero/antumi-plugins/issues/new?template=submit-plugin.yml)，填仓库和 Release 标签，Release 有多个 ZIP 时再填文件名。`Market submission` 工作流下载并扫描这个 Release，生成条目，开一个 PR，并在 issue 里回复 PR 链接和扫描结论；不能上架时回复原因，修改 issue 即重新提交。
+2. **用脚本生成条目**：`node market/entry.mjs owner/repo 标签 [--asset 文件名.zip] [--write]` 打印条目和扫描结论，`--write` 把它按 `id` 顺序写进 `plugins.json`，然后提 PR。设置 `GITHUB_TOKEN` 可避开 API 限速。
+3. **手写条目**：在 `plugins.json` 的 `plugins` 里按 `id` 顺序加一条，字段见下，`sha256` 用 `shasum -a 256` 计算，`scanned.rules` 填当前规则集版本，然后提 PR。
+
+前两种生成同样的条目：`descriptionEn` 取 `translations.en.description`，没有时用 `description`，超过 400 字符的描述会截短；`tagPrefix` 只在标签不是 `version` 或 `v` + `version` 时写。以下情况不生成：manifest 的版本与标签不符、扫描有 `block` 发现、`antumi.` 开头的 id 不来自本仓库、manifest 缺 `name` 或 `description`、Release 是草稿或预发布、有多个 ZIP 却没指明、同一 id 已由别的仓库列出或已列出的版本不比它旧。
+
+PR 上的 Market scan 工作流按条目里的地址下载 Release 资产，核对 SHA-256，扫描并把报告写进任务摘要，同时上传为产物；有 `block` 发现或元数据对不上时任务失败。填表开出的 PR 不会触发它（工作流令牌开的 PR 不触发其他工作流），由提交工作流自己扫描，报告写在 PR 正文里。哪种方式都不会自动合并。
 
 条目示例：
 
@@ -27,7 +34,7 @@
 
 ## 首次上架：维护者看什么
 
-首次上架必须由人合并。维护者看三件事：
+首次上架必须由人合并。填表提交需要仓库里有 `market-submission` 标签，并在仓库设置里打开「Allow GitHub Actions to create and approve pull requests」。维护者看三件事：
 
 - **扫描报告**：没有 `block`；每条 `review` 都能解释。
 - **访问清单**：报告里的「Access it asks for」。每一项权限、域名、文件、外部程序都应当是这个插件的功能确实需要的，`why` 能说明原因。

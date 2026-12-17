@@ -1,0 +1,48 @@
+name: 提交插件到插件市场 / Submit a plugin to the market
+description: 填写仓库和 Release 标签，自动扫描并开出上架 PR / Give a repository and a release tag; the market scans it and opens a listing pull request
+title: '[插件市场 / Market] '
+labels: ['market-submission']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请确认 / Before submitting:
+
+        - 插件 ZIP 已作为 Release 资产发布，根目录有 `manifest.json`，其中有 `name`、`description`，英文描述写在 `translations.en.description`。
+          The plugin ZIP is a release asset with `manifest.json` at its root, holding `name`, `description`, and an English description in `translations.en.description`.
+        - `manifest.json` 的 `version` 与标签一致（`1.0.0`、`v1.0.0` 或 `前缀1.0.0`），ZIP 名为 `<名称>-<version>.zip`。
+          The manifest's `version` matches the tag (`1.0.0`, `v1.0.0` or `<prefix>1.0.0`), and the ZIP is named `<name>-<version>.zip`.
+        - 本地扫描过 / Scanned locally: `node market/scan.mjs your-plugin.zip`
+
+        提交后，工作流会下载并扫描这个 Release，开一个 PR 并在这里回复结果；首次上架由维护者审核后合并。修改这个 issue 会重新提交。
+        A workflow then downloads and scans the release, opens a pull request and replies here. A maintainer reviews and merges first listings. Editing this issue submits again.
+  - type: input
+    id: repository
+    attributes:
+      label: 插件仓库 / Plugin repository
+      description: '`owner/repo` 或 GitHub 地址 / `owner/repo` or a github.com URL'
+      placeholder: acme/antumi-plugin-demo
+    validations:
+      required: true
+  - type: input
+    id: tag
+    attributes:
+      label: Release 标签 / Release tag
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: input
+    id: asset
+    attributes:
+      label: ZIP 文件名（可选） / Asset name (optional)
+      description: 只在这个 Release 有多个 ZIP 时填写 / Only when the release has more than one ZIP
+      placeholder: antumi-plugin-demo-1.0.0.zip
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: 给维护者的备注 / Notes for the maintainer
+      description: 比如它需要的权限为什么必要 / For example, why it needs the access it asks for
+    validations:
+      required: false

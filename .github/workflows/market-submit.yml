@@ -1,0 +1,63 @@
+name: Market submission
+# Turns an issue opened from the "Submit a plugin" form into a listing pull request: reads the repository
+# and release tag from the issue, downloads and scans the release, writes the entry into
+# market/plugins.json on a branch, opens a pull request and replies on the issue. It never merges: a
+# maintainer reviews and merges every first listing.
+#
+# The issue body is untrusted. It never reaches a shell or a `${{ }}` expression in a run step:
+# market/submission.mjs reads it from the event file, checks every field against strict patterns, and
+# runs git and gh with argument lists. Nothing downloaded is executed or built; the ZIP is only read in
+# memory by the scan. Issue events always run this file and the scripts from the default branch.
+#
+# This job scans itself on purpose: a pull request opened with the workflow token does not trigger other
+# workflows, so market-pr.yml never sees it. The repository setting "Allow GitHub Actions to create and
+# approve pull requests" must be on, and the market-submission label must exist for the form to apply it.
+on:
+  issues:
+    types: [opened, edited]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number of the submission to run again
+        required: true
+        type: number
+permissions: {}
+concurrency:
+  group: market-submit-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+jobs:
+  submit:
+    # An edit runs it again only when the body changed, not for a new title.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.state == 'open' && contains(github.event.issue.labels.*.name, 'market-submission') &&
+      (github.event.action == 'opened' || github.event.changes.body != null))
+    # Pushes the branch, opens the pull request and comments on the issue; nothing more.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node market/index.mjs
+      - name: Configure git
+        run: |
+          git config user.name 'antumi-market'
+          git config user.email 'antumi-market@users.noreply.github.com'
+      - name: Build the entry and open the pull request
+        run: node market/submission.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE_NUMBER: ${{ inputs.issue }}
