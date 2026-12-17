@@ -66,7 +66,7 @@ function validateEntry(entry, at, errors) {
     if (!Array.isArray(processes) || !processes.every((i) => isText(i, 256))) fail('access.processes must be a list of program names')
     if (!entry.code && Array.isArray(processes) && processes.length) fail('a plugin without code cannot run programs')
   }
-  if (entry.icon !== undefined && !isIcon(entry.icon)) fail('icon must be the manifest\'s { path }: SVG path commands and numbers only, up to 1024 characters')
+  if (entry.icon !== undefined && !isIcon(entry.icon)) fail('icon must be the manifest\'s { path, fill? }: SVG path commands and numbers only, up to 2048 characters')
   const scanned = entry.scanned
   if (!isObject(scanned)) fail('scanned must be { at, rules }')
   else {

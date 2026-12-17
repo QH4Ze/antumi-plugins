@@ -245,6 +245,17 @@ test('the index copies the manifest\'s icon, and must agree with it', () => {
   assert.equal(scan('x', access({ network: ['https://api.acme.dev'] }), {}).indexEntry.icon, undefined)
 })
 
+test('a solid mark is listed with fill, and fill false is the same as none', () => {
+  const mark = { path: 'M12 .297c-6.63 0-12 5.373-12 12', fill: true }
+  const entry = { id: 'acme.demo', version: '1.0.0', code: true, contributes: ['sources'], access: { antumi: [], network: ['https://api.acme.dev'], files: [], processes: [] } }
+  const report = scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: mark }, { indexEntry: { ...entry, icon: mark } })
+  assert.equal(report.verdict, 'clean')
+  assert.deepEqual(report.indexEntry.icon, mark)
+  const stroke = { path: 'M4 10h12' }
+  assert.equal(scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: { ...stroke, fill: false } }, { indexEntry: { ...entry, icon: stroke } }).verdict, 'clean')
+  assert.deepEqual(rulesOf(scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: stroke }, { indexEntry: { ...entry, icon: mark } })), ['index/mismatch'])
+})
+
 test('a manifest whose icon is markup is an invalid package', () => {
   assert.throws(() => scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: { path: '<svg onload="x"/>' } }), /icon/)
 })

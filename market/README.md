@@ -23,7 +23,7 @@
   "icon": { "path": "M4 5h12M4 10h12M4 15h7" } }
 ```
 
-`author` 必须是仓库所有者；`antumi.` 开头的 id 只属于 `flyhero/antumi-plugins`；`tag` 是 `tagPrefix + version`（没有前缀时为 `version` 或 `v` + `version`）；资产名是 `<名称>-<version>.zip`；`access`、`contributes` 和可选的 `icon` 必须与包内 `manifest.json` 一致：manifest 里有 `icon` 时原样抄进条目，没有就不写。`node market/index.mjs` 校验整个索引。
+`author` 必须是仓库所有者；`antumi.` 开头的 id 只属于 `flyhero/antumi-plugins`；`tag` 是 `tagPrefix + version`（没有前缀时为 `version` 或 `v` + `version`）；资产名是 `<名称>-<version>.zip`；`access`、`contributes` 和可选的 `icon` 必须与包内 `manifest.json` 一致：manifest 里有 `icon` 时原样抄进条目（实心图标带 `"fill": true`，`false` 和不写一样，不写进条目），没有就不写。`node market/index.mjs` 校验整个索引。
 
 ## 首次上架：维护者看什么
 
@@ -46,7 +46,7 @@
 
 ## 规则
 
-每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 5（第 2 版加入宿主调用与事件的范围检查；第 3 版加入 `network/same-site-host`；第 4 版加入视图、`@` 引用、发送前上下文、主题与配色的检查；第 5 版检查插件图标 `icon`：只能是一条 SVG 路径，并要与索引条目一致；已列出的版本要按新规则集重新扫描）。
+每条规则有固定 id 与级别：`block` 必须修复，`review` 交给人判断。规则集版本 `RULE_SET` 写入报告和索引，规则变化时递增；当前是 5（第 2 版加入宿主调用与事件的范围检查；第 3 版加入 `network/same-site-host`；第 4 版加入视图、`@` 引用、发送前上下文、主题与配色的检查；第 5 版检查插件图标 `icon`：只能是一条 SVG 路径（线条，或带 `fill` 的实心图形，最多 2048 字符），并要与索引条目一致；已列出的版本要按新规则集重新扫描）。
 
 | 类别 | 规则 id（级别） | 检查什么 |
 | --- | --- | --- |

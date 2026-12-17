@@ -67,6 +67,8 @@ test('an icon is optional and only the manifest\'s path form', () => {
   assert.equal(problems(index([entry({ icon: { path: 'M4 10h12' } })])), '')
   assert.match(problems(index([entry({ icon: { path: '<svg/>' } })])), /icon must be/)
   assert.match(problems(index([entry({ icon: { path: 'M4 10', src: 'https://x.dev/a.png' } })])), /icon must be/)
+  assert.equal(problems(index([entry({ icon: { path: 'M12 .297c-6.63 0-12 5.373-12 12', fill: true } })])), '')
+  assert.match(problems(index([entry({ icon: { path: 'M4 10', fill: 'yes' } })])), /icon must be/)
 })
 
 test('sha256, scanned, contributes and access are strict', () => {
