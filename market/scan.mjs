@@ -15,7 +15,7 @@ import { renderMarkdown } from './scan-report.mjs'
 // 3: a host of a declared site that the list does not name is a review, not a block.
 // 4: views, mentions, promptContext and shipped themes and palettes: a promptContext needs its two scopes,
 //    a theme or palette must pass the app's checks, and a frame's entry is held to a page's directory rules.
-export const RULE_SET = 5
+export const RULE_SET = 6
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],

@@ -18,7 +18,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 5)
+  assert.equal(RULE_SET, 6)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -254,6 +254,14 @@ test('a solid mark is listed with fill, and fill false is the same as none', () 
   const stroke = { path: 'M4 10h12' }
   assert.equal(scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: { ...stroke, fill: false } }, { indexEntry: { ...entry, icon: stroke } }).verdict, 'clean')
   assert.deepEqual(rulesOf(scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: stroke }, { indexEntry: { ...entry, icon: mark } })), ['index/mismatch'])
+})
+
+test('a page goes in the sidebar or, for one page at most, in the settings', () => {
+  const page = (id, placement) => ({ id, label: id, entry: `${id}/index.html`, ...(placement ? { placement } : {}) })
+  const files = { 'one/index.html': '<p>1</p>', 'two/index.html': '<p>2</p>' }
+  assert.equal(scanPackage(packageOf({ 'main.mjs': 'export {}', ...files }, { ...access(), contributes: { pages: [page('one', 'settings'), page('two')] } })).verdict, 'clean')
+  assert.throws(() => scanPackage(packageOf({ 'main.mjs': 'export {}', ...files }, { ...access(), contributes: { pages: [page('one', 'settings'), page('two', 'settings')] } })), /only one page/)
+  assert.throws(() => scanPackage(packageOf({ 'main.mjs': 'export {}', ...files }, { ...access(), contributes: { pages: [page('one', 'window')] } })), /placement/)
 })
 
 test('a manifest whose icon is markup is an invalid package', () => {

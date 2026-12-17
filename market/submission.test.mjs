@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { FIELDS, LABEL, formSections, normalizeRepository, parseSubmission, prepare, publish, pullRequestBody, refusalComment, resultComment } from './submission.mjs'
 import { SubmissionError } from './entry.mjs'
+import { RULE_SET } from './scan.mjs'
 import { entryFor, fakeTaggedRelease, versionOf } from './market-fixtures.mjs'
 
 const TEMPLATE = new URL('../.github/ISSUE_TEMPLATE/submit-plugin.yml', import.meta.url)
@@ -95,7 +96,7 @@ test('publishing opens a pull request, refreshes an open one and leaves a closed
   assert.deepEqual(commands, [
     `gh pr list --state all --head ${head} --json number,state,url`,
     `git switch -C ${head}`, 'git add market/plugins.json',
-    'git commit -m chore(market): list acme.demo 1.0.0 -m Submitted in #12. Scanned clean with rule set 5.',
+    `git commit -m chore(market): list acme.demo 1.0.0 -m Submitted in #12. Scanned clean with rule set ${RULE_SET}.`,
     `git push --force origin ${head}`,
     `gh pr create --base main --head ${head} --title List acme.demo 1.0.0 --body-file ${tmp}/market-submit-pr.md`
   ])

@@ -102,7 +102,11 @@ export function readManifest(bytes) {
         if (kind === 'events') { if (!Object.hasOwn(EVENT_SCOPES, item)) fail(`${at} is not a known event`); return }
         if (!isObject(item)) return fail(`${at} must be an object`)
         if (kind === 'skills' || kind === 'pets') { if (!isText(item.path, 1024)) fail(`${at}.path is required`) }
-        else if (kind === 'pages') { if (!isText(item.entry, 240)) fail(`${at}.entry is required`) }
+        else if (kind === 'pages') {
+          if (!isText(item.entry, 240)) fail(`${at}.entry is required`)
+          // Where Antumi puts the page: the sidebar (absent), or the plugin's settings dialog.
+          if (item.placement !== undefined && item.placement !== 'sidebar' && item.placement !== 'settings') fail(`${at}.placement must be sidebar or settings`)
+        }
         // A slash command either expands a prompt or runs one of the plugin's own commands (run).
         else if (kind === 'chatCommands') { if (!isText(item.name, 100) || typeof item.description !== 'string' || !(isText(item.run, 64) || isText(item.prompt, 20000))) fail(`${at} needs name, description and prompt or run`) }
         else if (kind === 'settings') {
@@ -176,6 +180,7 @@ export function readManifest(bytes) {
       else access.processes = processes
     }
   }
+  if ((contributes.pages ?? []).filter((page) => isObject(page) && page.placement === 'settings').length > 1) fail('only one page can have placement settings')
   if (errors.length) return { errors }
   return { manifest: { id: raw.id, version: raw.version, name: raw.name, description: raw.description, icon: iconOf(raw.icon), entry, contributes, browserSites, env, access, hasAccess: raw.access !== undefined } }
 }
