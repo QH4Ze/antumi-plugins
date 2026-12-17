@@ -7,11 +7,15 @@ export const INDEX_URL = new URL('./plugins.json', import.meta.url)
 
 const ENTRY_KEYS = ['id', 'name', 'description', 'descriptionEn', 'author', 'repository', 'tagPrefix', 'tag', 'version', 'asset', 'sha256', 'code', 'contributes', 'access', 'scanned', 'icon']
 const REQUIRED = ENTRY_KEYS.filter((key) => key !== 'tagPrefix' && key !== 'icon')
-const ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
-const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
-const REPOSITORY = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/
-const TAG = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/
-const ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.zip$/
+export const ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
+export const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
+export const REPOSITORY = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/
+export const TAG = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/
+export const ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.zip$/
+export const isReleaseTag = (value) => typeof value === 'string' && TAG.test(value) && !value.includes('..')
+// Limits of the entry's text fields, which the app shows in the market list.
+export const NAME_MAX = 64
+export const DESCRIPTION_MAX = 400
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const isText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max
@@ -30,15 +34,15 @@ function validateEntry(entry, at, errors) {
   const fail = (message) => errors.push(`${at}: ${message}`)
 
   if (typeof entry.id !== 'string' || entry.id.length > 120 || !ID.test(entry.id)) fail('id must look like vendor.name')
-  if (!isText(entry.name, 64)) fail('name must be 1-64 characters')
-  if (!isText(entry.description, 400)) fail('description must be 1-400 characters')
-  if (!isText(entry.descriptionEn, 400)) fail('descriptionEn must be 1-400 characters')
+  if (!isText(entry.name, NAME_MAX)) fail(`name must be 1-${NAME_MAX} characters`)
+  if (!isText(entry.description, DESCRIPTION_MAX)) fail(`description must be 1-${DESCRIPTION_MAX} characters`)
+  if (!isText(entry.descriptionEn, DESCRIPTION_MAX)) fail(`descriptionEn must be 1-${DESCRIPTION_MAX} characters`)
   const repo = typeof entry.repository === 'string' ? REPOSITORY.exec(entry.repository) : null
   if (!repo) fail('repository must be owner/name')
   else if (entry.author !== repo[1]) fail('author must be the repository owner')
   if (typeof entry.id === 'string' && entry.id.startsWith('antumi.') && entry.repository !== OFFICIAL_REPOSITORY) fail(`ids starting with antumi. belong to ${OFFICIAL_REPOSITORY}`)
   if (typeof entry.version !== 'string' || !VERSION.test(entry.version)) fail('version must be semver')
-  if (typeof entry.tag !== 'string' || !TAG.test(entry.tag) || entry.tag.includes('..')) fail('tag is not a valid release tag')
+  if (!isReleaseTag(entry.tag)) fail('tag is not a valid release tag')
   else if (typeof entry.version === 'string') {
     if (entry.tagPrefix !== undefined) {
       if (typeof entry.tagPrefix !== 'string' || !TAG.test(entry.tagPrefix)) fail('tagPrefix is not a valid tag prefix')
