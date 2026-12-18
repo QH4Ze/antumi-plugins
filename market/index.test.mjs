@@ -81,7 +81,7 @@ test('a shipped icon file is listed as a checked data URL', () => {
   assert.match(problems(index([entry({ icon: { data: 'data:image/png,plain' } })])), /icon data must be/)
   assert.match(problems(index([entry({ icon: { data: 'data:image/png;base64,iVBO*w0K' } })])), /icon data must be/)
   assert.match(problems(index([entry({ icon: { data: 'data:image/png;base64,iVBORw0KGgp=' } })])), /canonical base64/)
-  assert.match(problems(index([entry({ icon: data('image/png', new Uint8Array([...png, ...new Uint8Array(64 * 1024)])) })])), /at most 64 KiB/)
+  assert.match(problems(index([entry({ icon: data('image/png', new Uint8Array([...png, ...new Uint8Array(16 * 1024)])) })])), /at most 16 KiB/)
   // The decoded bytes are held to the scan's checks: a PNG that is not one, or a hostile SVG.
   assert.match(problems(index([entry({ icon: data('image/png', svg) })])), /icon data is not a PNG/)
   assert.match(problems(index([entry({ icon: data('image/svg+xml', png) })])), /icon data is not an SVG/)

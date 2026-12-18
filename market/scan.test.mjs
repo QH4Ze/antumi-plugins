@@ -290,8 +290,8 @@ test('a shipped icon file is listed as a data URL of its bytes and must agree wi
   // An XML declaration, comments, a BOM, gradients and same-file references are all fine.
   const plain = '\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<!-- logo -->\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24"><defs><linearGradient id="g"/><path id="p" d="M0 0h1"/></defs><g clip-path="url(#g)" style="fill: url( \'#g\' )"><use href="#p"/><use xlink:href="#p"/></g></svg>'
   assert.equal(iconFileProblem('a.svg', new TextEncoder().encode(plain)), null)
-  const largest = `<svg><!--${'x'.repeat(64 * 1024 - 18)}--></svg>`
-  assert.equal(largest.length, 64 * 1024)
+  const largest = `<svg><!--${'x'.repeat(16 * 1024 - 18)}--></svg>`
+  assert.equal(largest.length, 16 * 1024)
   assert.equal(iconFileProblem('a.svg', new TextEncoder().encode(largest)), null)
 })
 
@@ -319,14 +319,14 @@ test('an icon file the app would refuse makes the package invalid', () => {
     'stylesheet instruction': '<?xml-stylesheet href="#s"?>' + svg(''),
     'not UTF-8': Uint8Array.of(0x3c, 0x73, 0x76, 0x67, 0xff, 0xfe, 0x3e),
     'PNG bytes named .svg': PNG,
-    oversized: `<svg><!--${'x'.repeat(64 * 1024)}--></svg>`
+    oversized: `<svg><!--${'x'.repeat(16 * 1024)}--></svg>`
   }
   for (const [name, content] of Object.entries(hostile)) {
     assert.throws(() => withIcon('logo.svg', content), (error) => error instanceof PackageError && /^icon file logo\.svg /.test(error.message), name)
   }
   assert.throws(() => withIcon('logo.png', SVG), /logo\.png is not a PNG/)
   assert.throws(() => withIcon('logo.png', PNG.slice(0, 7)), /not a PNG/)
-  assert.throws(() => withIcon('logo.png', Uint8Array.of(...PNG, ...new Uint8Array(64 * 1024))), /at most 64 KiB/)
+  assert.throws(() => withIcon('logo.png', Uint8Array.of(...PNG, ...new Uint8Array(16 * 1024))), /at most 16 KiB/)
   assert.throws(() => withIcon('logo.svg', undefined), /icon file logo\.svg is not in the package/)
   // The path is held to the rules of every contributed file, and to the two image types.
   for (const file of ['../logo.svg', '/logo.svg', 'assets\\logo.svg', './logo.svg', 'a/../logo.svg', 'C:/logo.svg', 'logo.gif', 'logo.SVG', 'logo.svg\0.png', '']) {

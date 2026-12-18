@@ -35,7 +35,8 @@ export const isIconFile = (value) => isObject(value) && Object.keys(value).every
 // in a manifest and as { data } (a data URL of its bytes) in the index.
 export const iconOf = (value) => !isObject(value) ? undefined : 'data' in value ? { data: value.data } : 'file' in value ? { file: value.file } : { path: value.path, ...(value.fill ? { fill: true } : {}) }
 
-export const ICON_FILE_MAX = 64 * 1024
+// Small enough that the index, which carries each listed plugin's logo, stays small.
+export const ICON_FILE_MAX = 16 * 1024
 const ICON_TYPES = { svg: 'image/svg+xml', png: 'image/png' }
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const iconType = (file) => /\.(svg|png)$/.exec(file)?.[1]
@@ -81,7 +82,7 @@ function svgProblem(bytes) {
 export function iconFileProblem(file, bytes) {
   const type = iconType(file)
   if (!type) return 'must be an .svg or .png file'
-  if (bytes.length > ICON_FILE_MAX) return `is ${bytes.length} bytes; an icon file may be at most 64 KiB`
+  if (bytes.length > ICON_FILE_MAX) return `is ${bytes.length} bytes; an icon file may be at most 16 KiB`
   const png = bytes.length >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)
   if (type === 'png') return png ? null : 'is not a PNG: it does not start with the PNG signature'
   return svgProblem(bytes)
@@ -97,7 +98,7 @@ export function iconDataProblem(value) {
   if (!match) return 'data must be a data:image/svg+xml or data:image/png base64 URL'
   const bytes = Buffer.from(match[2], 'base64')
   if (bytes.toString('base64') !== match[2]) return 'data is not canonical base64'
-  if (bytes.length > ICON_FILE_MAX) return `data decodes to ${bytes.length} bytes; an icon file may be at most 64 KiB`
+  if (bytes.length > ICON_FILE_MAX) return `data decodes to ${bytes.length} bytes; an icon file may be at most 16 KiB`
   const problem = iconFileProblem(match[1] === 'png' ? 'icon.png' : 'icon.svg', bytes)
   return problem ? `data ${problem}` : null
 }
