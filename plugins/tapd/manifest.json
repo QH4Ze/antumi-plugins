@@ -8,6 +8,7 @@
       "description": "Sync TAPD stories, bugs or tasks with a personal access token."
     }
   },
+  "icon": {"file": "icon.png"},
   "engines": {
     "antumi": ">=0.15.11 <1.0.0"
   },

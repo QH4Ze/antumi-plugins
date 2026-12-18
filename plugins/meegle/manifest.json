@@ -9,6 +9,7 @@
       "description": "Sync Feishu Project or Meegle work items with an MCP token, filtered by MQL."
     }
   },
+  "icon": {"file": "icon.png"},
   "engines": {
     "antumi": ">=0.20.0-beta.2 <1.0.0"
   },

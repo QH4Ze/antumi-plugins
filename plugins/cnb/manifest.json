@@ -8,6 +8,7 @@
       "description": "Sync Tencent CNB issues, including self-hosted sites."
     }
   },
+  "icon": {"file": "icon.svg"},
   "engines": {
     "antumi": ">=0.22.3 <1.0.0"
   },

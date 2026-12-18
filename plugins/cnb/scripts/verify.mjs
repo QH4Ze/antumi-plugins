@@ -11,8 +11,10 @@ import { PluginManifest } from '@antumi/plugin-sdk'
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const archive = await readFile(new URL(`../dist/${pkg.name}-${pkg.version}.zip`, import.meta.url))
 const files = unzipSync(archive)
-assert.deepEqual(Object.keys(files).sort(), ['main.mjs', 'manifest.json'])
 const manifest = PluginManifest.parse(JSON.parse(Buffer.from(files['manifest.json']).toString('utf8')))
+// The package holds the backend, the manifest and the logo file the manifest names, nothing else.
+const logo = manifest.icon && 'file' in manifest.icon ? [manifest.icon.file] : []
+assert.deepEqual(Object.keys(files).sort(), ['main.mjs', 'manifest.json', ...logo].sort())
 assert.equal(manifest.id, 'antumi.cnb')
 assert.equal(manifest.version, pkg.version)
 const source = manifest.contributes.sources[0]

@@ -21,6 +21,6 @@
     "fflate": "0.8.2",
     "typescript": "7.0.2",
     "vitest": "5.0.1",
-    "@antumi/plugin-sdk": "^0.12.0"
+    "@antumi/plugin-sdk": "^0.14.0"
   }
 }

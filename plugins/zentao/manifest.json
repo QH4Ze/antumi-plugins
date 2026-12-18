@@ -9,6 +9,7 @@
       "description": "Sync ZenTao tasks, bugs and stories using RESTful API v1."
     }
   },
+  "icon": {"file": "icon.png"},
   "engines": { "antumi": ">=0.15.11 <1.0.0" },
   "contributes": {
     "sources": [{
