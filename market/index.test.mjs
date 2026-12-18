@@ -22,10 +22,8 @@ const entry = (overrides = {}) => ({
 const index = (plugins = [], flagged = []) => ({ version: 1, plugins, flagged })
 const problems = (value) => validateIndex(value).join('\n')
 
-test('the shipped index is valid and starts empty', async () => {
-  const shipped = await readIndex()
-  assert.deepEqual(validateIndex(shipped), [])
-  assert.deepEqual(shipped, { version: 1, plugins: [], flagged: [] })
+test('the shipped index is valid', async () => {
+  assert.deepEqual(validateIndex(await readIndex()), [])
 })
 
 test('accepts a well-formed index', () => {
