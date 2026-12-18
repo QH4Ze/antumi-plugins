@@ -11,6 +11,7 @@ import { zipSync, strToU8 } from 'fflate'
 import { PackageError } from './plugin-archive.mjs'
 import { RULES, RULE_SET, scanPackage } from './scan.mjs'
 import { packageOf } from './fixture-packages.mjs'
+import { iconFileProblem } from './manifest-contract.mjs'
 
 const run = promisify(execFile)
 const rulesOf = (report) => report.findings.map((f) => f.rule)
@@ -18,7 +19,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 6)
+  assert.equal(RULE_SET, 7)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -266,6 +267,71 @@ test('a page goes in the sidebar or, for one page at most, in the settings', () 
 
 test('a manifest whose icon is markup is an invalid package', () => {
   assert.throws(() => scan('x', { ...access({ network: ['https://api.acme.dev'] }), icon: { path: '<svg onload="x"/>' } }), /icon/)
+})
+
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#E24329" d="M0 0h24v24H0z"/></svg>'
+const PNG = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52)
+const dataOf = (type, bytes) => ({ data: `data:${type};base64,${Buffer.from(bytes).toString('base64')}` })
+const withIcon = (file, bytes, options, icon = { file }) => scanPackage(packageOf({ 'main.mjs': 'x', ...(bytes === undefined ? {} : { [file]: bytes }) }, { ...access({ network: ['https://api.acme.dev'] }), icon }), options)
+const iconEntry = { id: 'acme.demo', version: '1.0.0', code: true, contributes: ['sources'], access: { antumi: [], network: ['https://api.acme.dev'], files: [], processes: [] } }
+
+test('a shipped icon file is listed as a data URL of its bytes and must agree with the index', () => {
+  const svg = withIcon('assets/logo.svg', SVG)
+  assert.equal(svg.verdict, 'clean')
+  assert.deepEqual(svg.indexEntry.icon, dataOf('image/svg+xml', new TextEncoder().encode(SVG)))
+  const png = withIcon('logo.png', PNG)
+  assert.deepEqual(png.indexEntry.icon, dataOf('image/png', PNG))
+  assert.equal(withIcon('logo.png', PNG, { indexEntry: { ...iconEntry, icon: png.indexEntry.icon } }).verdict, 'clean')
+  // The data form is compared exactly: another file, the path form or no icon is a mismatch.
+  assert.deepEqual(rulesOf(withIcon('logo.png', PNG, { indexEntry: { ...iconEntry, icon: dataOf('image/png', Uint8Array.of(...PNG, 0)) } })), ['index/mismatch'])
+  assert.deepEqual(rulesOf(withIcon('logo.png', PNG, { indexEntry: { ...iconEntry, icon: { path: 'M4 10h12' } } })), ['index/mismatch'])
+  assert.deepEqual(rulesOf(withIcon('logo.png', PNG, { indexEntry: iconEntry })), ['index/mismatch'])
+  assert.deepEqual(rulesOf(scan('x', access({ network: ['https://api.acme.dev'] }), { indexEntry: { ...iconEntry, icon: png.indexEntry.icon } })), ['index/mismatch'])
+  // An XML declaration, comments, a BOM, gradients and same-file references are all fine.
+  const plain = '\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<!-- logo -->\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24"><defs><linearGradient id="g"/><path id="p" d="M0 0h1"/></defs><g clip-path="url(#g)" style="fill: url( \'#g\' )"><use href="#p"/><use xlink:href="#p"/></g></svg>'
+  assert.equal(iconFileProblem('a.svg', new TextEncoder().encode(plain)), null)
+  const largest = `<svg><!--${'x'.repeat(64 * 1024 - 18)}--></svg>`
+  assert.equal(largest.length, 64 * 1024)
+  assert.equal(iconFileProblem('a.svg', new TextEncoder().encode(largest)), null)
+})
+
+test('an icon file the app would refuse makes the package invalid', () => {
+  const svg = (inner, attributes = '') => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${attributes}>${inner}</svg>`
+  const hostile = {
+    script: svg('<script>alert(1)</script>'),
+    'upper-case script': svg('<SCRIPT>alert(1)</SCRIPT>'),
+    'prefixed script': svg('<svg:script>alert(1)</svg:script>'),
+    foreignObject: svg('<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>'),
+    onload: svg('<path d="M0 0"/>', ' onload="alert(1)"'),
+    'event on a child': svg('<path d="M0 0" ONCLICK = "x()"/>'),
+    'external href': svg('<a href="https://evil.dev"><path d="M0 0"/></a>'),
+    'javascript xlink:href': svg('<a xlink:href="javascript:alert(1)"><path d="M0 0"/></a>'),
+    'external use': svg('<use href="other.svg#mark"/>'),
+    'external url()': svg('<path style="fill:url(https://evil.dev/x)" d="M0 0"/>'),
+    'imported style': svg('<style>@import url("https://evil.dev/a.css");</style>'),
+    'image, even same-file': svg('<image href="#a"/>'),
+    'image from a data URL': svg('<image href="data:image/png;base64,AAAA"/>'),
+    entity: '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x "y">]>' + svg('&x;'),
+    'bare entity': '<!ENTITY x SYSTEM "file:///etc/passwd">' + svg(''),
+    'not an svg root': `<html>${svg('')}</html>`,
+    'stylesheet instruction': '<?xml-stylesheet href="#s"?>' + svg(''),
+    'not UTF-8': Uint8Array.of(0x3c, 0x73, 0x76, 0x67, 0xff, 0xfe, 0x3e),
+    'PNG bytes named .svg': PNG,
+    oversized: `<svg><!--${'x'.repeat(64 * 1024)}--></svg>`
+  }
+  for (const [name, content] of Object.entries(hostile)) {
+    assert.throws(() => withIcon('logo.svg', content), (error) => error instanceof PackageError && /^icon file logo\.svg /.test(error.message), name)
+  }
+  assert.throws(() => withIcon('logo.png', SVG), /logo\.png is not a PNG/)
+  assert.throws(() => withIcon('logo.png', PNG.slice(0, 7)), /not a PNG/)
+  assert.throws(() => withIcon('logo.png', Uint8Array.of(...PNG, ...new Uint8Array(64 * 1024))), /at most 64 KiB/)
+  assert.throws(() => withIcon('logo.svg', undefined), /icon file logo\.svg is not in the package/)
+  // The path is held to the rules of every contributed file, and to the two image types.
+  for (const file of ['../logo.svg', '/logo.svg', 'assets\\logo.svg', './logo.svg', 'a/../logo.svg', 'C:/logo.svg', 'logo.gif', 'logo.SVG', 'logo.svg\0.png', '']) {
+    assert.throws(() => withIcon(file, undefined), /icon must be/, JSON.stringify(file))
+  }
+  assert.throws(() => withIcon('logo.svg', SVG, {}, { file: 'logo.svg', fill: true }), /icon must be/)
+  assert.throws(() => withIcon('logo.svg', SVG, {}, { file: 'logo.svg', path: 'M0 0' }), /icon must be/)
 })
 
 test('a new version is compared with the previous one', () => {

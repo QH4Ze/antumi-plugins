@@ -71,6 +71,26 @@ test('an icon is optional and only the manifest\'s path form', () => {
   assert.match(problems(index([entry({ icon: { path: 'M4 10', fill: 'yes' } })])), /icon must be/)
 })
 
+test('a shipped icon file is listed as a checked data URL', () => {
+  const data = (type, bytes) => ({ data: `data:${type};base64,${Buffer.from(bytes).toString('base64')}` })
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg>'
+  const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13)
+  assert.equal(problems(index([entry({ icon: data('image/svg+xml', svg) })])), '')
+  assert.equal(problems(index([entry({ icon: data('image/png', png) })])), '')
+  assert.match(problems(index([entry({ icon: data('image/gif', png) })])), /icon data must be a data:image\/svg\+xml or data:image\/png base64 URL/)
+  assert.match(problems(index([entry({ icon: { data: 'data:image/png,plain' } })])), /icon data must be/)
+  assert.match(problems(index([entry({ icon: { data: 'data:image/png;base64,iVBO*w0K' } })])), /icon data must be/)
+  assert.match(problems(index([entry({ icon: { data: 'data:image/png;base64,iVBORw0KGgp=' } })])), /canonical base64/)
+  assert.match(problems(index([entry({ icon: data('image/png', new Uint8Array([...png, ...new Uint8Array(64 * 1024)])) })])), /at most 64 KiB/)
+  // The decoded bytes are held to the scan's checks: a PNG that is not one, or a hostile SVG.
+  assert.match(problems(index([entry({ icon: data('image/png', svg) })])), /icon data is not a PNG/)
+  assert.match(problems(index([entry({ icon: data('image/svg+xml', png) })])), /icon data is not an SVG/)
+  assert.match(problems(index([entry({ icon: data('image/svg+xml', '<svg onload="x()"/>') })])), /icon data has an on… event attribute/)
+  assert.match(problems(index([entry({ icon: { ...data('image/svg+xml', svg), path: 'M0 0' } })])), /icon must be \{ data \}/)
+  // The manifest's file form never reaches the index: the market cannot read a file from the package.
+  assert.match(problems(index([entry({ icon: { file: 'logo.svg' } })])), /icon must be/)
+})
+
 test('sha256, scanned, contributes and access are strict', () => {
   assert.match(problems(index([entry({ sha256: 'A'.repeat(64) })])), /sha256/)
   assert.match(problems(index([entry({ sha256: 'a'.repeat(63) })])), /sha256/)

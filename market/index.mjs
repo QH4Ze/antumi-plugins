@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { KINDS, SCOPES, isHttpsOrigin, isIcon } from './manifest-contract.mjs'
+import { KINDS, SCOPES, iconDataProblem, isHttpsOrigin, isIcon } from './manifest-contract.mjs'
 
 export const OFFICIAL_REPOSITORY = 'flyhero/antumi-plugins'
 export const INDEX_URL = new URL('./plugins.json', import.meta.url)
@@ -70,7 +70,11 @@ function validateEntry(entry, at, errors) {
     if (!Array.isArray(processes) || !processes.every((i) => isText(i, 256))) fail('access.processes must be a list of program names')
     if (!entry.code && Array.isArray(processes) && processes.length) fail('a plugin without code cannot run programs')
   }
-  if (entry.icon !== undefined && !isIcon(entry.icon)) fail('icon must be the manifest\'s { path, fill? }: SVG path commands and numbers only, up to 2048 characters')
+  // The manifest's { path, fill? }, or a shipped icon file as { data }, held to the scan's file checks.
+  if (entry.icon !== undefined && !isIcon(entry.icon)) {
+    const problem = typeof entry.icon?.data === 'string' ? iconDataProblem(entry.icon) : 'must be the manifest\'s { path, fill? }: SVG path commands and numbers only, up to 2048 characters, or { data } holding the icon file'
+    if (problem) fail(`icon ${problem}`)
+  }
   const scanned = entry.scanned
   if (!isObject(scanned)) fail('scanned must be { at, rules }')
   else {

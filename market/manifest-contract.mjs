@@ -2,6 +2,7 @@
 // rather than through the SDK schema.
 
 import { EVENT_SCOPES } from './host-methods.mjs'
+import { isSafePath } from './plugin-archive.mjs'
 import { promptPatternProblem } from './prompt-pattern.mjs'
 
 export const SCOPES = ['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
@@ -28,8 +29,75 @@ const isText = (value, max = 4096) => typeof value === 'string' && value.length 
 // A plugin's or a page's icon as Antumi takes it: one SVG path, path commands and numbers only,
 // never markup or an image address; a stroke on a 20px grid, or with fill a solid mark on 24px.
 export const isIcon = (value) => isObject(value) && Object.keys(value).every((key) => key === 'path' || key === 'fill') && typeof value.path === 'string' && value.path.length >= 1 && value.path.length <= 2048 && /^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(value.path) && (value.fill === undefined || typeof value.fill === 'boolean')
-// The one form an icon is compared and listed in: fill only when true.
-export const iconOf = (value) => value === undefined ? undefined : { path: value.path, ...(value.fill ? { fill: true } : {}) }
+// Or a logo the package ships, shown in its own colours: an .svg or .png file in the package.
+export const isIconFile = (value) => isObject(value) && Object.keys(value).every((key) => key === 'file') && isText(value.file, 240) && isSafePath(value.file) && iconType(value.file) !== undefined
+// The one form an icon is compared and listed in: fill only when true; a shipped file as { file }
+// in a manifest and as { data } (a data URL of its bytes) in the index.
+export const iconOf = (value) => !isObject(value) ? undefined : 'data' in value ? { data: value.data } : 'file' in value ? { file: value.file } : { path: value.path, ...(value.fill ? { fill: true } : {}) }
+
+export const ICON_FILE_MAX = 64 * 1024
+const ICON_TYPES = { svg: 'image/svg+xml', png: 'image/png' }
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const iconType = (file) => /\.(svg|png)$/.exec(file)?.[1]
+const FRAGMENT = /^#[A-Za-z_][\w.:-]*$/
+// What makes an SVG more than a picture: code, embedded documents, entities, and anything fetched.
+// href and url() are checked for what they point at below.
+const SVG_REFUSED = [
+  [/<!(?:ENTITY|DOCTYPE)/i, 'declares a DOCTYPE or an ENTITY'],
+  [/<(?:[\w.-]+:)?script\b/i, 'holds a <script>'],
+  [/foreignObject/i, 'holds a foreignObject'],
+  [/<(?:[\w.-]+:)?image\b/i, 'holds an <image>'],
+  [/(?:^|[\s"'/;])on[\w.:-]*\s*=/i, 'has an on… event attribute']
+]
+
+function svgProblem(bytes) {
+  let text
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)
+  } catch {
+    return 'is not an SVG: it is not UTF-8 text'
+  }
+  if (text.includes('\0')) return 'is not an SVG: it is not text'
+  for (const [pattern, problem] of SVG_REFUSED) if (pattern.test(text)) return problem
+  for (const m of text.matchAll(/(?:^|[\s"'/])((?:[\w.-]+:)?href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi)) {
+    if (!FRAGMENT.test((m[2] ?? m[3] ?? m[4]).trim())) return `has an ${m[1]} that is not a #fragment of the same file (a <use> or link to anything outside it)`
+  }
+  for (const m of text.matchAll(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))/gi)) {
+    if (!FRAGMENT.test((m[1] ?? m[2] ?? m[3]).trim())) return 'has a url() that is not a #fragment of the same file'
+  }
+  // Root element: after an XML declaration, comments and white space, the first element is <svg.
+  let rest = text.replace(/^\s*<\?xml\s[\s\S]*?\?>/, '')
+  for (let before; before !== rest;) {
+    before = rest
+    rest = rest.replace(/^\s+/, '').replace(/^<!--[\s\S]*?-->/, '')
+  }
+  return /^<svg[\s/>]/.test(rest) ? null : 'is not an SVG: its root element is not <svg>'
+}
+
+// Why Antumi would refuse this file as a plugin's icon, or null. `file` is its path in the package.
+export function iconFileProblem(file, bytes) {
+  const type = iconType(file)
+  if (!type) return 'must be an .svg or .png file'
+  if (bytes.length > ICON_FILE_MAX) return `is ${bytes.length} bytes; an icon file may be at most 64 KiB`
+  const png = bytes.length >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)
+  if (type === 'png') return png ? null : 'is not a PNG: it does not start with the PNG signature'
+  return svgProblem(bytes)
+}
+
+// How a shipped icon travels in the index and to the app: the exact file bytes as a data URL.
+export const iconDataUrl = (file, bytes) => `data:${ICON_TYPES[iconType(file)]};base64,${Buffer.from(bytes).toString('base64')}`
+
+// Why an index entry's { data } icon is refused, or null: the prefix, canonical base64, and the file checks.
+export function iconDataProblem(value) {
+  if (!isObject(value) || !Object.keys(value).every((key) => key === 'data') || typeof value.data !== 'string') return 'must be { data }'
+  const match = /^data:image\/(svg\+xml|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value.data)
+  if (!match) return 'data must be a data:image/svg+xml or data:image/png base64 URL'
+  const bytes = Buffer.from(match[2], 'base64')
+  if (bytes.toString('base64') !== match[2]) return 'data is not canonical base64'
+  if (bytes.length > ICON_FILE_MAX) return `data decodes to ${bytes.length} bytes; an icon file may be at most 64 KiB`
+  const problem = iconFileProblem(match[1] === 'png' ? 'icon.png' : 'icon.svg', bytes)
+  return problem ? `data ${problem}` : null
+}
 export const isHttpsOrigin = (value) => {
   try {
     const url = new URL(value)
@@ -69,7 +137,7 @@ export function readManifest(bytes) {
   if (!isObject(raw.engines) || !isText(raw.engines.antumi, 100)) fail('engines.antumi is required')
   if (raw.name !== undefined && !isText(raw.name, 200)) fail('name must be a non-empty string')
   if (raw.description !== undefined && !isText(raw.description, 2000)) fail('description must be a non-empty string')
-  if (raw.icon !== undefined && !isIcon(raw.icon)) fail('icon must be { path, fill? } holding SVG path commands and numbers only, up to 2048 characters')
+  if (raw.icon !== undefined && !isIcon(raw.icon) && !isIconFile(raw.icon)) fail('icon must be { path, fill? } holding SVG path commands and numbers only, up to 2048 characters, or { file } naming an .svg or .png in the package')
 
   let entry = null
   if (raw.entry !== undefined) {

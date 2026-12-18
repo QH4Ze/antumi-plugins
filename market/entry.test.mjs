@@ -56,6 +56,16 @@ test('copies the manifest icon, solid or not, and leaves it out when there is no
   assert.ok(!('icon' in build(pkg()).entry))
 })
 
+test('carries a shipped icon file as a data URL the index accepts and the scan agrees with', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#1868db" d="M0 0h24v24H0z"/></svg>'
+  const bytes = pkg('1.0.0', { icon: { file: 'logo.svg' } }, { 'logo.svg': svg })
+  const { entry } = build(bytes)
+  assert.deepEqual(entry.icon, { data: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` })
+  assert.deepEqual(validateIndex({ version: 1, plugins: [entry], flagged: [] }), [])
+  assert.equal(scanPackage(bytes, { indexEntry: entry }).verdict, 'clean')
+  assert.deepEqual(entryFor(bytes, 'v1.0.0').icon, entry.icon)
+})
+
 test('refuses what the market would not list', () => {
   refusal(() => build(pkg('1.0.0', { name: null })), /manifest\.json has no name: the market shows/)
   refusal(() => build(pkg('1.0.0', { description: '  ' })), /has no description:/)

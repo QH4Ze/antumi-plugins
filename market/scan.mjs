@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { BACKEND_KINDS, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, indexAccess, mcpMains, readManifest, iconOf } from './manifest-contract.mjs'
+import { BACKEND_KINDS, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
 import { styleFileProblem } from './style-files.mjs'
 import { EVENT_SCOPES, HOST_METHODS } from './host-methods.mjs'
 import { renderMarkdown } from './scan-report.mjs'
@@ -15,7 +15,9 @@ import { renderMarkdown } from './scan-report.mjs'
 // 3: a host of a declared site that the list does not name is a review, not a block.
 // 4: views, mentions, promptContext and shipped themes and palettes: a promptContext needs its two scopes,
 //    a theme or palette must pass the app's checks, and a frame's entry is held to a page's directory rules.
-export const RULE_SET = 6
+// 5: the plugin's icon is one SVG path and must agree with the index. 6: a page's placement.
+// 7: an icon may be an .svg or .png the package ships, held to the app's file checks and listed as a data URL.
+export const RULE_SET = 7
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -148,6 +150,7 @@ function analyze(bytes) {
   const read = readManifest(manifestBytes)
   if (!read.manifest) throw new PackageError(`manifest.json is invalid: ${read.errors.join('; ')}`)
   const manifest = read.manifest
+  const icon = listedIcon(manifest, contents)
 
   const findings = new Map()
   const add = (rule, { file = '', line = 0, excerpt = '', detail } = {}) => {
@@ -250,7 +253,19 @@ function analyze(bytes) {
     const u = new URL(server.url)
     network(add, facts, origins, { scheme: 'https', host: u.hostname, port: u.port || null, own: true, dynamic: false, path: u.pathname }, { file: 'manifest.json', excerpt: `mcpServers ${server.name}: ${server.url}` })
   }
-  return { archive, manifest, findings: [...findings.values()], facts, sha256: createHash('sha256').update(bytes).digest('hex') }
+  return { archive, manifest, icon, findings: [...findings.values()], facts, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
+// The icon as the index lists it. A shipped file travels as a data URL of the bytes scanned here; one
+// the app would refuse makes the package invalid, as a manifest icon that is not a path does.
+function listedIcon(manifest, contents) {
+  const { icon } = manifest
+  if (!icon?.file) return icon
+  const bytes = contents.get(icon.file)
+  if (!bytes) throw new PackageError(`icon file ${icon.file} is not in the package`)
+  const problem = iconFileProblem(icon.file, bytes)
+  if (problem) throw new PackageError(`icon file ${icon.file} ${problem}`)
+  return { data: iconDataUrl(icon.file, bytes) }
 }
 
 function network(add, facts, origins, url, where) {
@@ -283,9 +298,9 @@ function lineAt(text, pos) {
 
 const sorted = (set) => [...set].sort()
 
-function compareWithIndex(manifest, entry, add) {
+function compareWithIndex({ manifest, icon }, entry, add) {
   const wanted = { id: entry.id, version: entry.version, icon: iconOf(entry.icon) ?? null, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
-  const actual = { id: manifest.id, version: manifest.version, icon: manifest.icon ?? null, code: hasCode(manifest), contributes: contributionKinds(manifest), access: indexAccess(manifest) }
+  const actual = { id: manifest.id, version: manifest.version, icon: icon ?? null, code: hasCode(manifest), contributes: contributionKinds(manifest), access: indexAccess(manifest) }
   for (const key of Object.keys(wanted)) {
     if (JSON.stringify(wanted[key]) !== JSON.stringify(actual[key])) add('index/mismatch', { file: 'manifest.json', excerpt: `${key}: manifest ${JSON.stringify(actual[key])}, index ${JSON.stringify(wanted[key])}`, detail: key })
   }
@@ -298,7 +313,7 @@ export function scanPackage(bytes, { previous, indexEntry } = {}) {
     const key = `${rule}|${where.file ?? ''}|${where.detail ?? where.excerpt ?? ''}`
     current.findings.push({ rule, severity: RULES[rule][0], message: RULES[rule][1], file: where.file ?? '', line: where.line ?? 0, excerpt: (where.excerpt ?? '').slice(0, 120), count: 1, key })
   }
-  if (indexEntry) compareWithIndex(current.manifest, indexEntry, add)
+  if (indexEntry) compareWithIndex(current, indexEntry, add)
 
   let comparison
   if (previous) {
@@ -320,7 +335,7 @@ export function scanPackage(bytes, { previous, indexEntry } = {}) {
     package: { id: current.manifest.id, version: current.manifest.version, name: current.manifest.name ?? null, code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), files: current.archive.entries.filter((e) => !e.directory).length, bytes: bytes.length, sha256: current.sha256 },
     // The part of an index entry that comes from the package itself.
     // icon: undefined where the manifest has none, so a release that drops it drops it from the entry.
-    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest), icon: current.manifest.icon },
+    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest), icon: current.icon },
     access: accessItems(current.manifest),
     detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env), hostMethods: sorted(current.facts.hostMethods), events: sorted(current.facts.events) },
     previous: comparison ?? null,
