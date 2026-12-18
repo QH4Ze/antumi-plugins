@@ -47,7 +47,10 @@ const SVG_REFUSED = [
   [/<(?:[\w.-]+:)?script\b/i, 'holds a <script>'],
   [/foreignObject/i, 'holds a foreignObject'],
   [/<(?:[\w.-]+:)?image\b/i, 'holds an <image>'],
-  [/(?:^|[\s"'/;])on[\w.:-]*\s*=/i, 'has an on… event attribute']
+  [/(?:^|[\s"'/;])on[\w.:-]*\s*=/i, 'has an on… event attribute'],
+  // CSS that fetches, or escapes that would hide a url( from the check below.
+  [/@import/i, 'has a CSS @import'],
+  [/\\/, 'has a backslash (a CSS escape could hide what it loads)']
 ]
 
 function svgProblem(bytes) {

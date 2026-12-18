@@ -309,6 +309,8 @@ test('an icon file the app would refuse makes the package invalid', () => {
     'external use': svg('<use href="other.svg#mark"/>'),
     'external url()': svg('<path style="fill:url(https://evil.dev/x)" d="M0 0"/>'),
     'imported style': svg('<style>@import url("https://evil.dev/a.css");</style>'),
+    'import without url()': svg('<style>@import "https://evil.dev/a.css";</style>'),
+    'escaped url(': svg('<path style="fill:\\75 rl(https://evil.dev/x)" d="M0 0"/>'),
     'image, even same-file': svg('<image href="#a"/>'),
     'image from a data URL': svg('<image href="data:image/png;base64,AAAA"/>'),
     entity: '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x "y">]>' + svg('&x;'),
