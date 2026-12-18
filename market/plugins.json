@@ -114,10 +114,10 @@
       "author": "flyhero",
       "repository": "flyhero/antumi-plugins",
       "tagPrefix": "jira-v",
-      "tag": "jira-v1.7.1",
-      "version": "1.7.1",
-      "asset": "antumi-plugin-jira-1.7.1.zip",
-      "sha256": "26b7aefe88da0391625b70bae36345d6a098ecc4f413b3669e7e8927aba7f5bb",
+      "tag": "jira-v1.8.0",
+      "version": "1.8.0",
+      "asset": "antumi-plugin-jira-1.8.0.zip",
+      "sha256": "749efd16e5baeaae281336521f8e4f736425b0b63056b65e50a0e3730316005c",
       "code": true,
       "contributes": [
         "sources"
