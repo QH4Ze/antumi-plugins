@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PluginManifest } from '@antumi/plugin-sdk'
+import { zipSync, strToU8 } from 'fflate'
+import { iconFileProblem, isIconFile } from '../market/manifest-contract.mjs'
 
 export const root = fileURLToPath(new URL('../', import.meta.url))
 
@@ -35,3 +37,21 @@ export async function releasePackage(tag) {
   if (match[2] !== plugin.pkg.version) throw new Error('Release tag, package and manifest versions must match')
   return { ...plugin, tag, prerelease: plugin.pkg.version.includes('-') }
 }
+
+// What the ZIP holds, in order: the manifest, the bundled entry, and the icon file the manifest names,
+// read from the same path under the plugin's directory and held to the checks the market and app apply.
+export async function packageFiles({ directory, manifest, main }) {
+  const files = { 'manifest.json': strToU8(JSON.stringify(manifest, null, 2) + '\n'), 'main.mjs': main }
+  const file = manifest.icon?.file
+  if (file !== undefined) {
+    if (!isIconFile(manifest.icon)) throw new Error(`icon.file ${file} must be an .svg or .png path inside the plugin`)
+    const bytes = new Uint8Array(await readFile(path.join(directory, file)))
+    const problem = iconFileProblem(file, bytes)
+    if (problem) throw new Error(`icon file ${file} ${problem}`)
+    files[file] = bytes
+  }
+  return files
+}
+
+// Rebuilding identical inputs must preserve the archive checksum.
+export const zipPackage = (files) => zipSync(files, { mtime: new Date(1980, 0, 1) })

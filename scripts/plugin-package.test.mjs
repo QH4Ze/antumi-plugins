@@ -1,6 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { droppedFields, pluginPackage, releasePackage } from './plugin-package.mjs'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { strToU8, unzipSync } from 'fflate'
+import { droppedFields, packageFiles, pluginPackage, releasePackage, zipPackage } from './plugin-package.mjs'
+import { baseManifest } from '../market/fixture-packages.mjs'
+import { scanPackage } from '../market/scan.mjs'
 
 test('resolves independent plugin versions and matching release tags', async () => {
   for (const slug of ['github', 'jira', 'linear', 'zentao', 'meegle', 'tapd', 'gitlab', 'cnb']) {
@@ -29,4 +35,31 @@ test('keeps every manifest field, writeback included, in what is packaged', asyn
   assert.equal(cnb.commentMentions, 1)
   assert.deepEqual(cnb.writebackRules.done.presets.map((preset) => preset.value), ['closed'])
   assert.deepEqual(droppedFields({ a: 1, b: { c: [{ d: 1, e: 2 }] } }, { a: 1, b: { c: [{ d: 1 }] } }), ['b.c[0].e'])
+})
+
+test('packages the icon file the manifest names, deterministically, and only that', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'plugin-icon-'))
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path fill="#24292f" d="M0 0h1"/></svg>'
+  await mkdir(path.join(directory, 'assets'))
+  await writeFile(path.join(directory, 'assets/logo.svg'), svg)
+  await writeFile(path.join(directory, 'bad.svg'), '<svg onload="x()"/>')
+  await writeFile(path.join(directory, 'fake.png'), svg)
+  const main = strToU8('export const ready = true\n')
+  const manifest = { ...baseManifest(), icon: { file: 'assets/logo.svg' } }
+  const files = await packageFiles({ directory, manifest, main })
+  assert.deepEqual(Object.keys(files), ['manifest.json', 'main.mjs', 'assets/logo.svg'])
+  const zip = zipPackage(files)
+  assert.deepEqual(zip, zipPackage(await packageFiles({ directory, manifest, main })))
+  assert.equal(new TextDecoder().decode(unzipSync(zip)['assets/logo.svg']), svg)
+  // What the build packs is what the market scans and lists.
+  assert.deepEqual(scanPackage(zip).indexEntry.icon, { data: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` })
+  // No icon, or a path icon, packs the two files it always did.
+  assert.deepEqual(Object.keys(await packageFiles({ directory, manifest: baseManifest(), main })), ['manifest.json', 'main.mjs'])
+  assert.deepEqual(Object.keys(await packageFiles({ directory, manifest: { ...baseManifest(), icon: { path: 'M4 10h12' } }, main })), ['manifest.json', 'main.mjs'])
+  await assert.rejects(packageFiles({ directory, manifest: { ...baseManifest(), icon: { file: 'bad.svg' } }, main }), /icon file bad\.svg has an on… event attribute/)
+  await assert.rejects(packageFiles({ directory, manifest: { ...baseManifest(), icon: { file: 'fake.png' } }, main }), /not a PNG/)
+  await assert.rejects(packageFiles({ directory, manifest: { ...baseManifest(), icon: { file: 'missing.svg' } }, main }), /ENOENT/)
+  for (const file of ['../logo.svg', '/etc/logo.svg', 'assets\\logo.svg', 'logo.txt']) {
+    await assert.rejects(packageFiles({ directory, manifest: { ...baseManifest(), icon: { file } }, main }), /must be an \.svg or \.png path inside the plugin/, file)
+  }
 })
