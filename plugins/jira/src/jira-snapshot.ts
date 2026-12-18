@@ -34,6 +34,15 @@ export function isImageAttachment(file: Pick<JiraAttachment, 'mimeType' | 'filen
   return /^image\/(png|jpe?g|gif|webp)$/i.test(file.mimeType) || /\.(png|jpe?g|gif|webp)$/i.test(file.filename)
 }
 
+// An embedded file, named where it sat in the text; the pictures themselves travel separately.
+export function attachmentDescriber(attachments: readonly JiraAttachment[]): MediaDescriber {
+  return (name) => {
+    const file = attachments.find((attachment) => attachment.filename === name)
+    const label = escapeLinkText(name ?? '文件')
+    return file && isImageAttachment(file) ? `（图片：${label}）` : `（附件：${label}）`
+  }
+}
+
 // Jira is pointed to only for what the reader cannot see here: a file that is not an image, or an
 // image that was not fetched. Images shown below, or on their way, need no login.
 function attachmentSection(issue: JiraIssue, outcomes: ReadonlyMap<string, ImageOutcome>): string | null {
@@ -69,12 +78,9 @@ function commentSection(issue: JiraIssue, describeMedia: MediaDescriber): string
 
 // The issue as a snapshot: its description, what is attached, and the latest comments. An
 // embedded image is named where it sat in the text; the pictures themselves travel separately.
+// A description or comment from a Server is already Markdown, with its files named this same way.
 export function issueSnapshot(issue: JiraIssue, outcomes: ReadonlyMap<string, ImageOutcome> = new Map()): string {
-  const describeMedia: MediaDescriber = (name) => {
-    const file = issue.attachments.find((attachment) => attachment.filename === name)
-    const label = escapeLinkText(name ?? '文件')
-    return file && isImageAttachment(file) ? `（图片：${label}）` : `（附件：${label}）`
-  }
+  const describeMedia = attachmentDescriber(issue.attachments)
   const text = [adfToMarkdown(issue.description, { describeMedia }), attachmentSection(issue, outcomes), commentSection(issue, describeMedia)]
     .filter((section) => section !== null && section !== '')
     .join('\n\n')

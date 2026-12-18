@@ -2,7 +2,17 @@
 
 独立维护的 Antumi 任务来源插件，插件 ID `antumi.jira`，来源 ID `jira`。
 
-支持 Jira Cloud 邮箱 + API token 登录、JQL 同步、工作项正文、最近评论、ADF 富文本转换及图片附件。带权限范围的 token 会使用 Atlassian API 网关；附件始终从用户配置的站点下载，不跟随重定向。单图最多 10 MiB，最多 20 张、合计 50 MiB。
+支持 Jira Cloud 邮箱 + API token 登录（自建的 Jira Server 用用户名 + 密码，见下文，暂为只读）、JQL 同步、工作项正文、最近评论、ADF 富文本转换及图片附件。带权限范围的 token 会使用 Atlassian API 网关；附件始终从用户配置的站点下载，不跟随重定向。单图最多 10 MiB，最多 20 张、合计 50 MiB。
+
+## Jira Server / Data Center（自建）
+
+站点填自建 Jira 的完整地址（带协议和端口，例如 `http://192.168.1.10:8080`）。插件先读站点公开的 `/rest/api/2/serverInfo`：`deploymentType` 是 `Server` 或 `DataCenter` 时按自建版处理，其余情况（包括读不到）按 Cloud 处理，`*.atlassian.net` 不读。
+
+- **登录**：用登录 Jira 网页的用户名和密码（HTTP Basic）。8.14 之前的 Server 没有个人访问令牌，所以不用 token。凭据和 Cloud 同样保存（`email` 字段存用户名，`token` 字段存密码），环境变量 `ANTUMI_JIRA_EMAIL` / `ANTUMI_JIRA_TOKEN` 同理。
+- **http**：只有回环地址和内网 IP（`10.x`、`172.16–31.x`、`192.168.x`、`169.254.x`）可以用 http，其他地址必须 https，因为密码随每个请求发送。用域名访问的内网 Jira 需要 https。
+- **支持**：连接检查、JQL 同步（v2 `search`，按 `startAt` 翻页，最多 200 条）、事项详情（摘要、描述、附件信息、最近 20 条评论）、评论同步和图片附件。描述和评论是 wiki 标记，转成 Markdown（标题、加粗、斜体、删除线、等宽、代码块、引用、列表、链接、简单表格、`[~用户名]` 提及）；不认识的宏只保留文字。
+- **附件**：只从 Jira 给出的附件地址下载，且该地址必须和站点同源；Jira 的基础 URL（Base URL）和站点填的不一样（比如一个用域名、一个用 IP）时，图片不下载，站点改填 Base URL 即可。
+- **暂不支持**：回写（改状态、发评论）会提示「这个 Jira 连接不支持回写。」；带上下文路径的站点（如 `/jira`）；评论不带作者 ID（Server 没有 accountId）。多次输错密码后 Jira 会要求在网页上输入验证码，先在浏览器里登录一次再回来登录。
 
 ## 回写
 

@@ -52,7 +52,7 @@ describe('jiraProvider', () => {
 
   it('normalizes settings and keys, and reads a credential from the environment', () => {
     const provider = jiraProvider(fakeApi('good', []))
-    expect(provider.normalizeSettings({ site: 'acme.atlassian.net/', jql: '  ' })).toEqual({ site: 'https://acme.atlassian.net', jql: DEFAULT_JIRA_JQL })
+    expect(provider.normalizeSettings({ site: 'acme.atlassian.net/', jql: '  ' })).toEqual({ site: 'https://acme.atlassian.net', http: 'private', jql: DEFAULT_JIRA_JQL })
     expect(() => provider.normalizeSettings({ site: 'http://acme.atlassian.net' })).toThrow(SourceError)
     expect(provider.normalizeKey?.(' proj-7 ')).toBe('PROJ-7')
     expect(provider.envCredential?.({ ANTUMI_JIRA_EMAIL: 'ci@acme.com', ANTUMI_JIRA_TOKEN: 't' })).toEqual({

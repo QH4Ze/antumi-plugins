@@ -1,17 +1,22 @@
 import { z } from 'zod'
 import { commentState, commentPage, SourceComment, type SourceCommentState, type SourceCommentOptions, type SourceCommentPage } from '@antumi/plugin-sdk'
-import { adfToMarkdown, escapeLinkText } from './jira-adf.js'
+import { adfToMarkdown, escapeLinkText, type MediaDescriber } from './jira-adf.js'
 import { isImageAttachment } from './jira-snapshot.js'
 import { ISSUE_STATUS_CATEGORIES, MAX_TASK_IMAGES, type SourceCommentResult, type SourceIssue, type SourceStatusResult, type SourceTransitions, type SourceUser } from '@antumi/plugin-sdk'
 import type { AdfDocument } from './markdown-adf.js'
 import { SourceError } from '@antumi/plugin-sdk'
 
+// On a Server, `email` holds the username and `token` the password.
 export type JiraCredentials = { site: string; email: string; token: string }
+export type JiraDeployment = 'cloud' | 'server'
+
+export const NO_WRITEBACK = '这个 Jira 连接不支持回写。'
 
 export type JiraComment = { author: string; created: number | null; body: unknown }
 export type JiraAttachment = { id: string; filename: string; mimeType: string; size: number }
 export type JiraIssue = SourceIssue & {
   commentState?: SourceCommentState
+  // ADF from Cloud; Markdown text from a Server, which writes wiki markup.
   description: unknown
   // The latest comments, oldest first; `commentTotal` says how many the issue has in all.
   comments: JiraComment[]
@@ -20,6 +25,8 @@ export type JiraIssue = SourceIssue & {
 }
 
 export type JiraApi = {
+  // Cloud or a self-hosted Server (Data Center too); a client that does not say is Cloud.
+  deployment?(signal: AbortSignal): Promise<JiraDeployment>
   commentChanges?(key: string, signal: AbortSignal, options: SourceCommentOptions): Promise<SourceCommentPage>
   myself(signal: AbortSignal): Promise<{ displayName: string }>
   search(jql: string, signal: AbortSignal): Promise<SourceIssue[]>
@@ -36,21 +43,32 @@ export type JiraApi = {
 // Jira's own key format; anything else in a reply is dropped before it can reach a URL.
 export const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
 
-const TIMEOUT_MS = 15_000
+export const TIMEOUT_MS = 15_000
 // A hostile or broken server must not make core buffer or parse without bound.
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 const MAX_ERROR_BYTES = 64 * 1024
 // An inbox is for reading, not for paging through a whole project.
-const SEARCH_LIMIT = 200
-const PAGE_SIZE = 100
-const COMMENT_LIMIT = 20
-const SUMMARY_FIELDS = 'summary,status,priority,issuetype,project,updated'
-const ISSUE_FIELDS = `${SUMMARY_FIELDS},description,attachment`
+export const SEARCH_LIMIT = 200
+export const PAGE_SIZE = 100
+export const COMMENT_LIMIT = 20
+export const SUMMARY_FIELDS = 'summary,status,priority,issuetype,project,updated'
+export const ISSUE_FIELDS = `${SUMMARY_FIELDS},description,attachment`
 // The status a move starts from, and in the same reply whose the issue is and what it is.
 const FACT_FIELDS = 'status,assignee,reporter,issuetype,project'
 
-// Origin only; plain http is refused except on loopback, since the token rides in every request.
-export function normalizeSite(input: string): string {
+// Loopback, or an IPv4 literal of a private or link-local network: a self-hosted Jira often has
+// only plain http there, and its traffic does not cross the internet.
+function intranet(hostname: string): boolean {
+  if (hostname === 'localhost' || hostname === '[::1]') return true
+  const parts = hostname.split('.')
+  if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) return false
+  const [a = -1, b = -1] = parts.map(Number)
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+}
+
+// Origin only, port included; plain http is refused away from the intranet unless the user opted
+// in, since the credential rides in every request.
+export function normalizeSite(input: string, allowHttp: boolean = false): string {
   const text = input.trim()
   let url: URL
   try {
@@ -58,9 +76,8 @@ export function normalizeSite(input: string): string {
   } catch {
     throw new SourceError('invalid-settings', `not a site address: ${input}`)
   }
-  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost'
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new SourceError('invalid-settings', 'the Jira site must use https')
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && (allowHttp || intranet(url.hostname)))) {
+    throw new SourceError('invalid-settings', 'Jira 站点需要用 https；内网 IP 地址（如 192.168.1.10）可以用 http，其他 http 地址要在「连接安全」里选「允许任意 http 地址」')
   }
   return url.origin
 }
@@ -76,7 +93,7 @@ const SummaryFields = z.object({
   project: z.object({ key: z.string(), name: z.string().catch('') }).nullish().catch(undefined),
   updated: z.string().nullish()
 })
-const IssueRow = z.object({ key: z.string(), fields: SummaryFields })
+export const IssueRow = z.object({ key: z.string(), fields: SummaryFields })
 const SearchPage = z.object({
   issues: z.array(IssueRow),
   nextPageToken: z.string().nullish(),
@@ -99,7 +116,7 @@ const IssueDetail = IssueRow.extend({
   })
 })
 const AttachmentFields = z.object({ fields: z.object({ attachment: Attachments }) })
-const CommentPage = z.object({
+export const CommentPage = z.object({
   comments: z.array(
     z.object({
       id: z.string().optional(), updated: z.string().nullish(), self: z.string().optional(),
@@ -151,7 +168,7 @@ const MAX_OPTIONS = 100
 const WRITE_TOKEN_HINT = '请用有写权限的 API token 重新登录（带权限范围的 token 需要 write:jira-work）'
 
 // A reply of the wrong shape means the address is not a Jira REST API.
-function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value)
   if (!parsed.success) {
     throw new SourceError('request-failed', 'unexpected reply from Jira')
@@ -160,7 +177,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 // Counted as they arrive: a Content-Length that lies does not get past the limit either.
-async function readBytes(response: Response, limit: number): Promise<Uint8Array> {
+export async function readBytes(response: Response, limit: number): Promise<Uint8Array> {
   if (Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel()
     throw new SourceError('response-too-large', `Jira answered with more than ${limit} bytes`)
@@ -191,7 +208,7 @@ async function readText(response: Response, limit: number): Promise<string> {
 }
 
 // A sign-in page instead of JSON is the usual sign of a wrong site address.
-async function readJson(response: Response): Promise<unknown> {
+export async function readJson(response: Response): Promise<unknown> {
   const text = await readText(response, MAX_RESPONSE_BYTES)
   try {
     return JSON.parse(text)
@@ -200,7 +217,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-function time(value: string | null | undefined): number | null {
+export function time(value: string | null | undefined): number | null {
   const ms = value ? Date.parse(value) : Number.NaN
   return Number.isFinite(ms) ? ms : null
 }
@@ -231,7 +248,7 @@ function brief(parts: readonly string[]): string {
   return text.length > 200 ? `${text.slice(0, 200)}…` : text
 }
 
-function summarize(site: string, row: z.infer<typeof IssueRow>): SourceIssue | null {
+export function summarize(site: string, row: z.infer<typeof IssueRow>): SourceIssue | null {
   if (!JIRA_KEY_PATTERN.test(row.key)) {
     return null
   }
@@ -252,7 +269,7 @@ function summarize(site: string, row: z.infer<typeof IssueRow>): SourceIssue | n
   }
 }
 
-async function failure(response: Response): Promise<SourceError> {
+export async function failure(response: Response): Promise<SourceError> {
   let detail = ''
   try {
     detail = ErrorBody.parse(JSON.parse(await readText(response, MAX_ERROR_BYTES))).errorMessages?.join('; ') ?? ''
@@ -273,6 +290,41 @@ async function failure(response: Response): Promise<SourceError> {
     default:
       return new SourceError('request-failed', message)
   }
+}
+
+export type RawComment = z.infer<typeof CommentPage>['comments'][number]
+type BodyRenderer = (body: unknown, options: { describeMedia: MediaDescriber }) => string
+
+// An image pasted into a comment is an attachment of the issue, found by its file name as in the
+// description; the comment lists it by attachment id for Antumi to fetch when it is sent on.
+export function structuredComment(site: string, comment: RawComment, key: string, attachments: readonly JiraAttachment[], render: BodyRenderer) {
+  const images: { id: string; name: string }[] = []
+  const markdown = render(comment.body, { describeMedia: (name) => {
+    const file = attachments.find((attachment) => attachment.filename === name)
+    const label = escapeLinkText(name ?? '文件')
+    if (!file || !isImageAttachment(file)) return `（附件：${label}）`
+    if (images.length < MAX_TASK_IMAGES && !images.some((image) => image.id === file.id)) images.push({ id: file.id, name: file.filename })
+    return `（图片：${label}）`
+  } })
+  const authorId = whole(comment.author?.accountId)
+  return { id: comment.id ?? '', author: comment.author?.displayName ?? '', ...(authorId ? { authorId } : {}), ...(comment.author?.accountType === 'app' ? { bot: true } : {}), createdAt: time(comment.created), updatedAt: time(comment.updated),
+    url: `${site}/browse/${encodeURIComponent(key)}${comment.id ? `?focusedCommentId=${encodeURIComponent(comment.id)}` : ''}`, markdown: markdown.slice(0, 50_000), truncated: markdown.length > 50_000,
+    ...(images.length ? { images } : {}) }
+}
+
+// Every comment back to the checkpoint, newest first, a hundred a page. A page that came back
+// oldest first (an orderBy the server ignored) cannot say where the checkpoint is, so paging goes on.
+export async function commentsSince(page: (query: URLSearchParams) => Promise<unknown>, checkpoint: number): Promise<RawComment[]> {
+  const raw: RawComment[] = []
+  for (let startAt = 0; ; startAt += 100) {
+    const query = new URLSearchParams({ orderBy: '-created', maxResults: '100', startAt: String(startAt) })
+    const { comments, total } = parse(CommentPage, await page(query))
+    raw.push(...comments)
+    const newestFirst = (time(comments[0]?.created) ?? 0) >= (time(comments.at(-1)?.created) ?? 0)
+    if (comments.length < 100 || (total != null && startAt + comments.length >= total) || (newestFirst && comments.some((comment) => (time(comment.created) ?? Infinity) < checkpoint))) break
+    if (startAt >= 100_000) throw new SourceError('response-too-large', 'Comment history is too large')
+  }
+  return raw
 }
 
 type WriteKind = 'transition' | 'comment'
@@ -373,25 +425,12 @@ export class JiraClient implements JiraApi {
     }
   }
 
-  // An image pasted into a comment is an attachment of the issue, found by its file name as in the
-  // description; the comment lists it by attachment id for Antumi to fetch when it is sent on.
-  private structuredComment(comment: z.infer<typeof CommentPage>['comments'][number], key: string, attachments: readonly JiraAttachment[]) {
-    const images: { id: string; name: string }[] = []
-    const markdown = adfToMarkdown(comment.body, { describeMedia: (name) => {
-      const file = attachments.find((attachment) => attachment.filename === name)
-      const label = escapeLinkText(name ?? '文件')
-      if (!file || !isImageAttachment(file)) return `（附件：${label}）`
-      if (images.length < MAX_TASK_IMAGES && !images.some((image) => image.id === file.id)) images.push({ id: file.id, name: file.filename })
-      return `（图片：${label}）`
-    } })
-    const authorId = whole(comment.author?.accountId)
-    return { id: comment.id ?? '', author: comment.author?.displayName ?? '', ...(authorId ? { authorId } : {}), ...(comment.author?.accountType === 'app' ? { bot: true } : {}), createdAt: time(comment.created), updatedAt: time(comment.updated),
-      url: `${this.credentials.site}/browse/${encodeURIComponent(key)}${comment.id ? `?focusedCommentId=${encodeURIComponent(comment.id)}` : ''}`, markdown: markdown.slice(0, 50_000), truncated: markdown.length > 50_000,
-      ...(images.length ? { images } : {}) }
+  private structuredComment(comment: RawComment, key: string, attachments: readonly JiraAttachment[]) {
+    return structuredComment(this.credentials.site, comment, key, attachments, adfToMarkdown)
   }
 
   // The issue's attachments, asked for only when a comment holds a file to match against them.
-  private async attachments(key: string, raw: readonly z.infer<typeof CommentPage>['comments'][number][], signal: AbortSignal): Promise<JiraAttachment[]> {
+  private async attachments(key: string, raw: readonly RawComment[], signal: AbortSignal): Promise<JiraAttachment[]> {
     if (!raw.some((comment) => JSON.stringify(comment.body ?? null).includes('"media'))) return []
     const query = new URLSearchParams({ fields: 'attachment' })
     return parse(AttachmentFields, await this.get(`/rest/api/3/issue/${encodeURIComponent(key)}?${query}`, signal)).fields.attachment ?? []
@@ -399,14 +438,7 @@ export class JiraClient implements JiraApi {
 
   async commentChanges(key: string, signal: AbortSignal, options: SourceCommentOptions): Promise<SourceCommentPage> {
     if (!JIRA_KEY_PATTERN.test(key)) throw new SourceError('not-found', 'Invalid Jira issue key')
-    const raw: z.infer<typeof CommentPage>['comments'] = []
-    for (let startAt = 0; ; startAt += 100) {
-      const query = new URLSearchParams({ orderBy: '-created', maxResults: '100', startAt: String(startAt) })
-      const page = parse(CommentPage, await this.get(`/rest/api/3/issue/${encodeURIComponent(key)}/comment?${query}`, signal))
-      raw.push(...page.comments)
-      if (page.comments.length < 100 || (page.total != null && startAt + page.comments.length >= page.total) || page.comments.some((comment) => (time(comment.created) ?? Infinity) < options.checkpoint.createdAt)) break
-      if (startAt >= 100_000) throw new SourceError('response-too-large', 'Comment history is too large')
-    }
+    const raw = await commentsSince((query) => this.get(`/rest/api/3/issue/${encodeURIComponent(key)}/comment?${query}`, signal), options.checkpoint.createdAt)
     const attachments = await this.attachments(key, raw, signal)
     const comments = raw.map((comment) => SourceComment.parse(this.structuredComment(comment, key, attachments)))
     return commentPage(comments, options)

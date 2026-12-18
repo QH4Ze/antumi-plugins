@@ -1,5 +1,6 @@
 import { MAX_ATTACHMENT_BYTES, MAX_TASK_IMAGES } from '@antumi/plugin-sdk'
-import { JiraClient, normalizeSite, type JiraApi, type JiraAttachment, type JiraCredentials, type JiraIssue } from './jira-client.js'
+import { NO_WRITEBACK, normalizeSite, type JiraApi, type JiraAttachment, type JiraCredentials, type JiraIssue } from './jira-client.js'
+import { JiraSiteClient } from './jira-deployment.js'
 import { issueSnapshot, isImageAttachment, type ImageOutcome } from './jira-snapshot.js'
 import { markdownToAdf, withMentions } from './markdown-adf.js'
 import { SourceError } from '@antumi/plugin-sdk'
@@ -8,6 +9,34 @@ import type { SourceCredential, SourcePlugin, SourceSettings } from '@antumi/plu
 export const DEFAULT_JIRA_JQL = 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC'
 
 const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
+// What the sign-in asks for: on Cloud the email and an API token, on a Server (no access tokens
+// before 8.14) the username and password. The credential is stored in the same shape either way.
+const CLOUD_LOGIN = {
+  name: '登录邮箱',
+  placeholder: 'you@company.com',
+  secret: 'API token',
+  hint: '同步只需要读权限；在 Antumi 里改状态、发评论需要写权限（带权限范围的 token 要有 write:jira-work）。token 只保存在本机，不会交给 Agent。',
+  error: '邮箱或 API token 不对，请重新输入',
+  en: {
+    name: 'Sign-in email',
+    secret: 'API token',
+    hint: 'Read permission is enough for syncing; changing status and posting comments need write permission (write:jira-work for a scoped token). Your token stays on this computer and is never shared with Agents.',
+    error: 'Email or API token is invalid. Try again'
+  }
+}
+const SERVER_LOGIN = {
+  name: '用户名',
+  placeholder: '',
+  secret: '密码',
+  hint: '你登录 Jira 网页用的用户名和密码。目前只同步、不回写。密码只保存在本机，不会交给 Agent。',
+  error: '用户名或密码不对，请重新输入',
+  en: {
+    name: 'Username',
+    secret: 'Password',
+    hint: 'The username and password you sign in to Jira on the web with. Syncing only for now; nothing is written back. Your password stays on this computer and is never shared with Agents.',
+    error: 'Username or password is invalid. Try again'
+  }
+}
 const LOGIN_ATTEMPTS = 3
 // Images come along with an issue, within limits that keep an import quick and bounded.
 const IMAGE_CONCURRENCY = 3
@@ -61,7 +90,7 @@ async function downloadImages(api: JiraApi, issue: JiraIssue, signal: AbortSigna
 
 function writable(api: JiraApi): Required<Pick<JiraApi, 'transitions' | 'transition' | 'addComment'>> {
   const { transitions, transition, addComment } = api
-  if (!transitions || !transition || !addComment) throw new SourceError('request-failed', '这个 Jira 连接不支持回写。')
+  if (!transitions || !transition || !addComment) throw new SourceError('request-failed', NO_WRITEBACK)
   return { transitions: transitions.bind(api), transition: transition.bind(api), addComment: addComment.bind(api) }
 }
 
@@ -73,8 +102,8 @@ function jiraCredentials(settings: SourceSettings, credential: SourceCredential)
   return { site: settings.site ?? '', email, token }
 }
 
-// Jira Cloud (and Server with an email-style login) through an email + API token.
-export function jiraProvider(connect: (credentials: JiraCredentials) => JiraApi = (c) => new JiraClient(c)): SourcePlugin {
+// Jira Cloud through an email + API token; a self-hosted Server through a username + password.
+export function jiraProvider(connect: (credentials: JiraCredentials) => JiraApi = (c) => new JiraSiteClient(c)): SourcePlugin {
   const clients = new Map<string, JiraApi>()
   const client = (credentials: JiraCredentials): JiraApi => {
     const id = JSON.stringify(credentials)
@@ -92,7 +121,11 @@ export function jiraProvider(connect: (credentials: JiraCredentials) => JiraApi 
 
   return {
     id: 'jira',
-    normalizeSettings: (values) => ({ site: normalizeSite(values.site ?? ''), jql: values.jql?.trim() || DEFAULT_JIRA_JQL }),
+    // The security choice is always kept, as the host holds saved settings to what this returns.
+    normalizeSettings: (values) => {
+      const http = values.http === 'any' ? 'any' : 'private'
+      return { site: normalizeSite(values.site ?? '', http === 'any'), http, jql: values.jql?.trim() || DEFAULT_JIRA_JQL }
+    },
     normalizeKey: (key) => key.trim().toUpperCase(),
     envCredential: (env) => {
       const email = env.ANTUMI_JIRA_EMAIL
@@ -100,37 +133,43 @@ export function jiraProvider(connect: (credentials: JiraCredentials) => JiraApi 
       return email && token ? { kind: 'basic', payload: { email, token } } : null
     },
 
+    // A Server signs in with its own username and password, Cloud with an email and API token; which
+    // one the site is decides what is asked.
     async login(session, settings, signal) {
+      const site = settings.site ?? ''
+      const server = (await connect({ site, email: '', token: '' }).deployment?.(signal)) === 'server'
+      const words = server ? SERVER_LOGIN : CLOUD_LOGIN
       let email = ''
       let error: string | undefined
       for (let attempt = 1; ; attempt += 1) {
         email = (
           await session.prompt({
-            translations: { en: { label: 'Sign-in email', ...(error ? { error: 'Email or API token is invalid. Try again' } : {}) } },
+            translations: { en: { label: words.en.name, ...(error ? { error: words.en.error } : {}) } },
             kind: 'text',
-            label: '登录邮箱',
-            placeholder: 'you@company.com',
+            label: words.name,
+            ...(words.placeholder ? { placeholder: words.placeholder } : {}),
             defaultValue: email || undefined,
             error
           })
         ).trim()
         const token = (
           await session.prompt({
-            translations: { en: { hint: 'Read permission is enough for syncing; changing status and posting comments need write permission (write:jira-work for a scoped token). Your token stays on this computer and is never shared with Agents.' } },
+            // Cloud's "API token" reads the same in English.
+            translations: { en: { ...(server ? { label: words.en.secret } : {}), hint: words.en.hint } },
             kind: 'secret',
-            label: 'API token',
-            hint: '同步只需要读权限；在 Antumi 里改状态、发评论需要写权限（带权限范围的 token 要有 write:jira-work）。token 只保存在本机，不会交给 Agent。',
-            link: { url: TOKEN_PAGE, label: '在 Atlassian 账号设置里创建', translations: { en: { label: 'Create in Atlassian account settings' } } }
+            label: words.secret,
+            hint: words.hint,
+            ...(server ? {} : { link: { url: TOKEN_PAGE, label: '在 Atlassian 账号设置里创建', translations: { en: { label: 'Create in Atlassian account settings' } } } })
           })
         ).trim()
         try {
-          const { displayName } = await client({ site: settings.site ?? '', email, token }).myself(signal)
+          const { displayName } = await client({ site, email, token }).myself(signal)
           return { credential: { kind: 'basic', payload: { email, token } }, account: displayName }
         } catch (failure) {
           if (!(failure instanceof SourceError) || failure.code !== 'auth-failed' || attempt >= LOGIN_ATTEMPTS) {
             throw failure
           }
-          error = '邮箱或 API token 不对，请重新输入'
+          error = words.error
         }
       }
     },

@@ -34,7 +34,7 @@ function wrap(text: string, open: string, close: string = open): string {
 
 // CommonMark will not close `**问题：**批` (punctuation inside, a letter right after), which
 // Chinese text hits all the time, so edge punctuation moves outside the delimiters.
-function emphasize(text: string, delimiter: string): string {
+export function emphasize(text: string, delimiter: string): string {
   const match = /^(\s*)(\p{P}*)([\s\S]*?)(\p{P}*)(\s*)$/u.exec(text)
   if (!match || !match[3]) {
     return wrap(text, delimiter)

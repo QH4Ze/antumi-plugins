@@ -22,15 +22,43 @@
           {
             "translations": {
               "en": {
-                "label": "Site"
+                "label": "Site",
+                "hint": "Jira Cloud: your-team.atlassian.net. A self-hosted Jira Server: its full address with the scheme and port. Plain http works on an intranet IP address such as 192.168.1.10; for any other http address, change Connection security."
               }
             },
             "key": "site",
             "type": "url",
             "label": "站点",
             "placeholder": "your-team.atlassian.net",
+            "hint": "Jira Cloud 填 your-team.atlassian.net；自建的 Jira Server 填完整地址，带上协议和端口。内网 IP 地址（如 192.168.1.10）可以直接用 http，其他 http 地址请在「连接安全」里改。",
             "required": true,
             "bindsCredential": true
+          },
+          {
+            "translations": {
+              "en": {
+                "label": "Connection security",
+                "hint": "Only for a self-hosted Jira. Over http the username and password travel in clear text: use it on a trusted network only."
+              }
+            },
+            "key": "http",
+            "type": "select",
+            "label": "连接安全",
+            "required": true,
+            "default": "private",
+            "options": [
+              {
+                "value": "private",
+                "label": "https，或内网 IP 地址的 http",
+                "translations": { "en": { "label": "https, or http on an intranet IP address" } }
+              },
+              {
+                "value": "any",
+                "label": "允许任意 http 地址（密码明文传输）",
+                "translations": { "en": { "label": "Allow any http address (password in clear text)" } }
+              }
+            ],
+            "hint": "仅自建的 Jira 需要。走 http 时账号密码以明文传输，只在可信的内网使用。"
           },
           {
             "translations": {
