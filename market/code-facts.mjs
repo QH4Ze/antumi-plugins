@@ -16,6 +16,13 @@ function unwrap(node) {
   }
 }
 
+// `value.startsWith('https://')`: a bare scheme tested against a string names no host to call.
+function isSchemeTest(node) {
+  const call = node.parent
+  return node.kind !== K.TemplateHead && /^(?:https?|wss?):\/\/$/i.test(node.text) && call.kind === K.CallExpression && call.arguments[0] === node &&
+    call.expression.kind === K.PropertyAccessExpression && call.expression.name.text === 'startsWith'
+}
+
 function calleeName(call) {
   const callee = unwrap(call.expression)
   return callee.kind === K.Identifier ? callee.text : undefined
@@ -140,7 +147,7 @@ export function analyzeSource(file, text) {
             facts.longStrings++
             facts.longestBlob = Math.max(facts.longestBlob, value.length)
           }
-          for (const url of urlsIn(value, node.kind === K.TemplateHead)) facts.urls.push({ ...url, ...where(node) })
+          if (!isSchemeTest(node)) for (const url of urlsIn(value, node.kind === K.TemplateHead)) facts.urls.push({ ...url, ...where(node) })
         }
         break
       }

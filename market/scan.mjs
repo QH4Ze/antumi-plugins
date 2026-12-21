@@ -17,7 +17,8 @@ import { renderMarkdown } from './scan-report.mjs'
 //    a theme or palette must pass the app's checks, and a frame's entry is held to a page's directory rules.
 // 5: the plugin's icon is one SVG path and must agree with the index. 6: a page's placement.
 // 7: an icon may be an .svg or .png the package ships, held to the app's file checks and listed as a data URL.
-export const RULE_SET = 7
+// 8: the backend entry may use process.env as a whole, and value.startsWith('https://') is not a URL.
+export const RULE_SET = 8
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -209,6 +210,7 @@ function analyze(bytes) {
     if (shape.mangledNames >= t.mangledNames || shape.escapeShare > t.escapedAsciiShare || shape.symbolOnlyShare > t.symbolOnlyShare) add('code/obfuscated', { file, excerpt: `${shape.mangledNames} _0x names, ${(shape.escapeShare * 100).toFixed(1)}% escaped ASCII` })
     if (!tree) continue
     const code = analyzeSource(tree, text)
+    const backendEntry = file === manifest.entry?.main && !mcpMains(manifest).includes(file)
     if (code.longestBlob >= t.blobLength) add('code/encoded-blob', { file, excerpt: `${code.longStrings} base64-like string(s), longest ${code.longestBlob} chars` })
     for (const d of code.dynamic) add(d.rule, { file, ...d })
     for (const m of code.modules) {
@@ -221,7 +223,9 @@ function analyze(bytes) {
     }
     for (const e of code.env) {
       if (e.kind === 'dynamic') add('env/dynamic-read', { file, ...e, detail: 'dynamic' })
-      else if (e.kind === 'whole') add('env/whole-object', { file, ...e, detail: 'whole' })
+      // Antumi starts the backend entry with only the variables the manifest lists, so passing its
+      // process.env on reveals nothing more; an MCP script runs with the agent's whole environment.
+      else if (e.kind === 'whole') { if (!backendEntry) add('env/whole-object', { file, ...e, detail: 'whole' }) }
       else {
         facts.env.add(e.name)
         if (!manifest.env.includes(e.name)) add(RUNTIME_ENV.test(e.name) ? 'env/runtime-variable' : 'env/undeclared', { file, ...e, detail: e.name })

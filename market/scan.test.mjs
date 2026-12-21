@@ -19,7 +19,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 7)
+  assert.equal(RULE_SET, 8)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -157,6 +157,8 @@ test('network hosts', () => {
   assert.deepEqual(hosts('fetch("http://api.acme.dev/x")', access({ network: ['https://api.acme.dev'] })), ['network/plain-http http://api.acme.dev'])
   assert.deepEqual(hosts('fetch("http://localhost:3000/x"); fetch("http://127.0.0.1/x"); fetch("https://example.com/")'), [])
   assert.deepEqual(hosts('fetch(`https://${host}/x`)'), ['network/dynamic-host https://'])
+  assert.deepEqual(hosts('fetch("https://" + host)'), ['network/dynamic-host https://'])
+  assert.deepEqual(hosts('const ok = url.startsWith("https://") || url.startsWith(`wss://`)'), [])
   assert.deepEqual(hosts('fetch(`https://api.acme.dev${path}`)', access({ network: ['https://api.acme.dev'] })), [])
   assert.deepEqual(hosts('fetch(`http://localhost:${port}/x`)'), [])
   // Documentation links and namespace identifiers are quiet or only a review.
@@ -220,9 +222,11 @@ test('environment variables', () => {
   assert.deepEqual(env('const { A, B: b } = process.env'), ['env/undeclared A', 'env/undeclared B'])
   assert.deepEqual(env('process.env.NODE_ENV'), ['env/runtime-variable NODE_ENV'])
   assert.deepEqual(env('process.env[name]'), ['env/dynamic-read dynamic'])
-  assert.deepEqual(env('const all = { ...process.env }'), ['env/whole-object whole'])
-  assert.deepEqual(env('Object.keys(process.env)'), ['env/whole-object whole'])
-  assert.deepEqual(env('const e = options.env ?? process.env'), ['env/whole-object whole'])
+  // Antumi hands the backend entry only the declared variables; an MCP script or another file gets more.
+  const elsewhere = (code, name) => scanPackage(packageOf({ 'main.mjs': 'export {}', [name]: code }, name === 'srv.mjs' ? { contributes: { sources: [], mcpServers: [{ name: 's', main: name }] } } : {})).findings.filter((f) => f.rule.startsWith('env/')).map((f) => `${f.rule} ${f.key.split('|')[2]}`)
+  assert.deepEqual(env('const e = options.env ?? process.env; const all = { ...process.env }; Object.keys(process.env)'), [])
+  assert.deepEqual(elsewhere('const all = { ...process.env }', 'srv.mjs'), ['env/whole-object whole'])
+  assert.deepEqual(elsewhere('Object.keys(process.env)', 'lib/helper.mjs'), ['env/whole-object whole'])
   assert.deepEqual(env('process.env.ACME_TOKEN = "x"'), [])
 })
 
@@ -360,13 +364,13 @@ test('a new version is compared with the previous one', () => {
 })
 
 test('review findings already in the previous version do not need a person again', () => {
-  const code = 'const e = { ...process.env }\n'
+  const code = 'const m = "See https://docs.acme.dev/e"\n'
   const first = scan(code)
   assert.equal(first.verdict, 'review')
   const again = scanPackage(packageOf({ 'main.mjs': code + 'export const more = 1\n' }, { version: '1.0.1' }), { previous: packageOf({ 'main.mjs': code }) })
   assert.equal(again.verdict, 'clean')
   assert.equal(again.summary.knownReview, 1)
-  const worse = scanPackage(packageOf({ 'main.mjs': code + 'const m = "See https://docs.acme.dev/e"\n' }, { version: '1.0.1' }), { previous: packageOf({ 'main.mjs': code }) })
+  const worse = scanPackage(packageOf({ 'main.mjs': code + 'const n = "See https://help.acme.dev/e"\n' }, { version: '1.0.1' }), { previous: packageOf({ 'main.mjs': code }) })
   assert.equal(worse.verdict, 'review')
 })
 
