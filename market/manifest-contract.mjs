@@ -6,18 +6,18 @@ import { isSafePath } from './plugin-archive.mjs'
 import { promptPatternProblem } from './prompt-pattern.mjs'
 
 export const SCOPES = ['tasks:read', 'tasks:write', 'tasks:edit', 'conversations:read', 'conversations:content', 'conversations:send', 'conversations:manage', 'tools:refuse', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
-export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'markdownThemes', 'palettes']
+export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'quotas', 'markdownThemes', 'palettes']
 // Declarations whose code runs in the plugin's backend when they fire (rule set 2).
-// Mentions (rule set 4) and an agent's tools (rule set 10) are answered by the backend too;
+// Mentions (rule set 4), an agent's tools (rule set 10) and quotas (rule set 11) are answered by the backend too;
 // promptContext and beforeTool have scope rules of their own.
-export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions', 'tools']
+export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions', 'tools', 'quotas']
 // What a promptContext reads and adds to, so both scopes are needed (PROMPT_CONTEXT_SCOPES in the protocol).
 export const PROMPT_CONTEXT_SCOPES = ['conversations:content', 'conversations:send']
 // What a beforeTool reads and may do (BEFORE_TOOL_SCOPES in the protocol).
 export const BEFORE_TOOL_SCOPES = ['conversations:content', 'tools:refuse']
 const BEFORE_TOOL_KINDS = ['command', 'edit', 'other']
 // Lists the app caps below the generic 64.
-const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16 }
+const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16, quotas: 4 }
 const VIEW_SLOTS = ['panel', 'overview']
 const VIEW_RENDERS = ['declarative', 'frame']
 const ID32 = /^[a-z][a-z0-9-]{0,31}$/
@@ -239,6 +239,10 @@ export function readManifest(bytes) {
           if (!isCommandId(item.id) || !isText(item.title, 64)) fail(`${at} needs an id and a title`)
           if (item.icon !== undefined && !isIcon(item.icon)) fail(`${at}.icon must be { path, fill? } holding SVG path commands and numbers only, up to 2048 characters`)
         }
+        else if (kind === 'quotas') {
+          if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.title) || !isTranslated(item.translations, 'title')) fail(`${at} needs an id and a title`)
+          if (item.icon !== undefined && !isIcon(item.icon)) fail(`${at}.icon must be { path, fill? } holding SVG path commands and numbers only, up to 2048 characters`)
+        }
         else if (kind === 'tools') {
           const problem = toolProblem(item)
           if (problem) fail(`${at} ${problem}`)
@@ -249,7 +253,7 @@ export function readManifest(bytes) {
           else if (item.url !== undefined && !(typeof item.url === 'string' && item.url.startsWith('https://') && URL.canParse(item.url))) fail(`${at}.url must be https`)
         }
       })
-      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', tools: 'name', markdownThemes: 'path', palettes: 'path' }[kind]
+      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', tools: 'name', quotas: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
       const names = kind === 'events' ? list : identity ? list.map((item) => item?.[identity]) : []
       if (new Set(names).size !== names.length) fail(`contributes.${kind} lists the same ${identity ?? 'event'} twice`)
       if (list.length) contributes[kind] = list

@@ -21,7 +21,8 @@ import { renderMarkdown } from './scan-report.mjs'
 // 9: a path into Antumi's own data folder is a block.
 // 10: tools for agents, beforeTool (which needs its two scopes), title bar and composer buttons, and the
 //     host methods that manage conversations and edit tasks.
-export const RULE_SET = 10
+// 11: quotas shown in the status bar.
+export const RULE_SET = 11
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -68,7 +69,7 @@ export const RULES = {
   'hook/scope-missing': ['block', 'A beforeTool needs conversations:content and tools:refuse in access.antumi'],
   'styles/palette-invalid': ['block', 'A palette file the app would refuse: too large, not JSON, the wrong shape, or a value that is not a plain colour'],
   'styles/theme-invalid': ['block', 'A Markdown theme file the app would refuse: too large, not JSON, or the wrong shape'],
-  'access/backend-without-access': ['block', 'Declares events, schedules, commands, mentions or tools but has no access, so Antumi would refuse everything it asks for'],
+  'access/backend-without-access': ['block', 'Declares events, schedules, commands, mentions, tools or quotas but has no access, so Antumi would refuse everything it asks for'],
   'index/mismatch': ['block', 'The manifest does not match the index entry'],
   'index/previous-mismatch': ['block', 'The previous package is another plugin']
 }

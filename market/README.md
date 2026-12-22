@@ -101,6 +101,9 @@ PR 上的 Market scan 工作流按条目里的地址下载 Release 资产，核�
 - `contributions.test.mjs` 在设置 `ANTUMI_REPO` 时，从主仓库的 `plugin-styles.test.ts` 与 `plugin-prompt-match.test.ts` 里读出应用自己的取值表，逐项核对移植的代码；没有设置时用测试里的副本。
 
 **工具、动手前拦下和按钮（规则集 10）。** `contributes` 还认 `tools`（最多 16 个，`name` 不重复，`inputSchema` 最多 8 KiB、顶层不能有 `oneOf`、`anyOf`、`allOf`、`$ref`）、`beforeTool`（是一个对象：`label` 加 `match`，`match.kinds` 必填，`keywords` 和 `pattern` 的限制同 `promptContext`）、`menus` 的 `titlebar` 与 `composer`，以及命令的 `icon`（只能是一条 SVG 路径）。`tools` 由后台回答，没有 `access` 会被 `access/backend-without-access` 拦下。
+
 - `hook/scope-missing`：声明了 `beforeTool` 却缺 `conversations:content` 或 `tools:refuse`（缺哪个报哪个），应用会拒绝这样的清单。
 - 新的范围 `conversations:manage`、`tasks:edit`、`tools:refuse` 和对应的宿主方法已加入；旧版本没有、新版本加上，算扩大访问。
 - 扫描不判断工具的说明写得对不对，也不判断标了 `readOnly` 的工具是否真的只读：这两样要人看。
+
+**套餐额度（规则集 11）。** `contributes` 还认 `quotas`（最多 4 个，`id` 不重复，要有 `title`，`icon` 只能是一条 SVG 路径）。它由后台回答，没有 `access` 会被 `access/backend-without-access` 拦下。读额度常要运行命令行工具或请求接口，照常核对 `processes` 和 `network`。

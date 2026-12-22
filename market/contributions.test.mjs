@@ -156,6 +156,18 @@ test('a release that starts refusing what agents do has widened its access', () 
   assert.deepEqual(report.previous.accessAdded.antumi, ['tools:refuse'])
 })
 
+test('the contract reads quotas, refuses what the app refuses, and asks for an access list', () => {
+  const quota = (extra = {}) => ({ id: 'plan', title: 'Plan', translations: { en: { title: 'Plan' } }, icon: { path: 'M4 13h8' }, ...extra })
+  assert.deepEqual(Object.keys(read({ quotas: [quota(), quota({ id: 'extra' })] }).manifest.contributes), ['quotas'])
+  refused({ quotas: [quota({ id: 'Plan' })] }, /needs an id and a title/)
+  refused({ quotas: [quota({ title: '' })] }, /needs an id and a title/)
+  refused({ quotas: [quota({ icon: { file: 'icon.svg' } })] }, /icon/)
+  refused({ quotas: [quota(), quota()] }, /same id twice/)
+  refused({ quotas: Array.from({ length: 5 }, (_, i) => quota({ id: `q${i}` })) }, /up to 4/)
+  assert.deepEqual(rulesOf(scanPackage(packageOf({}, { contributes: { quotas: [quota()] }, ...grants() }))), [])
+  assert.deepEqual(rulesOf(scanPackage(packageOf({}, { contributes: { quotas: [quota()] }, access: null }))), ['access/backend-without-access'])
+})
+
 // The tables of the app's own tests, read from the main repository so the two cannot drift silently.
 // Without ANTUMI_REPO the copies below still run.
 const repository = process.env.ANTUMI_REPO
