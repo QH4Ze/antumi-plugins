@@ -74,6 +74,10 @@ export function urlsIn(text, isTemplateHead = false) {
   return found
 }
 
+// A path with Antumi's own data folder (~/.antumi) as one of its parts. Text with spaces is a
+// sentence naming the folder, not a path to open.
+export const isAntumiPath = (value) => /(?:^|[\\/])\.antumi(?:[\\/]|$)/.test(value) && !/\s/.test(value)
+
 export function analyzeSource(file, text) {
   const lineStarts = [0]
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1)
@@ -92,7 +96,7 @@ export function analyzeSource(file, text) {
     return { line: lineOf(start), excerpt: text.slice(start, Math.min(node.end, start + 120)).replace(/\s+/g, ' ').trim() }
   }
 
-  const facts = { modules: [], dynamic: [], urls: [], env: [], hostCalls: [], longStrings: 0, longestBlob: 0 }
+  const facts = { modules: [], dynamic: [], urls: [], env: [], hostCalls: [], antumiPaths: [], longStrings: 0, longestBlob: 0 }
   const module = (node, specifier, how) => facts.modules.push({ module: specifier.replace(/^node:/, ''), how, ...where(node) })
   const dynamic = (rule, node) => facts.dynamic.push({ rule, ...where(node) })
   const environment = (node, name, kind) => facts.env.push({ name, kind, ...where(node) })
@@ -138,10 +142,15 @@ export function analyzeSource(file, text) {
         else if (target.kind === K.PropertyAccessExpression && target.expression.kind === K.Identifier && target.expression.text === 'WebAssembly' && /^(Module|Instance)$/.test(target.name.text)) dynamic('dynamic/webassembly', node)
         break
       }
+      case K.TemplateMiddle:
+      case K.TemplateTail:
+        if (isAntumiPath(node.text)) facts.antumiPaths.push(where(node))
+        break
       case K.StringLiteral:
       case K.NoSubstitutionTemplateLiteral:
       case K.TemplateHead: {
         const value = node.text
+        if (isAntumiPath(value)) facts.antumiPaths.push(where(node))
         if (value.length > 200 || value.includes('://')) {
           if (value.length >= 1024 && /^[A-Za-z0-9+/=_-]+$/.test(value)) {
             facts.longStrings++

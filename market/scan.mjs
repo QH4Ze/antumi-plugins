@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
-import { analyzeSource, readability } from './code-facts.mjs'
+import { analyzeSource, isAntumiPath, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
 import { BACKEND_KINDS, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
 import { styleFileProblem } from './style-files.mjs'
@@ -18,7 +18,8 @@ import { renderMarkdown } from './scan-report.mjs'
 // 5: the plugin's icon is one SVG path and must agree with the index. 6: a page's placement.
 // 7: an icon may be an .svg or .png the package ships, held to the app's file checks and listed as a data URL.
 // 8: the backend entry may use process.env as a whole, and value.startsWith('https://') is not a URL.
-export const RULE_SET = 8
+// 9: a path into Antumi's own data folder is a block.
+export const RULE_SET = 9
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -52,6 +53,7 @@ export const RULES = {
   'network/raw-socket': ['block', 'Imports net, tls, dgram, dns or http2, which no origin list can bound'],
   'process/undeclared': ['block', 'Imports child_process, worker_threads or cluster without access.processes'],
   'files/undeclared': ['block', 'Imports fs without access.files'],
+  'files/antumi-data': ['block', "Names Antumi's own data folder (~/.antumi): a plugin keeps its files in dataDir and reads the rest through the host"],
   'env/undeclared': ['block', 'Reads an environment variable the manifest does not list'],
   'env/runtime-variable': ['review', 'Reads a common runtime variable the manifest does not list'],
   'env/dynamic-read': ['block', 'Reads process.env with a name computed at run time'],
@@ -195,6 +197,8 @@ function analyze(bytes) {
     if (MARKUP.test(name) && /<script[\s>]/i.test(new TextDecoder().decode(data))) add('package/markup-script', { file: name })
   }
 
+  for (const { path } of manifest.access.files) if (isAntumiPath(path)) add('files/antumi-data', { file: 'manifest.json', excerpt: `access.files ${path}` })
+
   // Code.
   const scripts = new Map([...contents].filter(([name]) => SCRIPT.test(name)))
   const parsed = parseScripts(scripts)
@@ -231,6 +235,7 @@ function analyze(bytes) {
         if (!manifest.env.includes(e.name)) add(RUNTIME_ENV.test(e.name) ? 'env/runtime-variable' : 'env/undeclared', { file, ...e, detail: e.name })
       }
     }
+    for (const p of code.antumiPaths) add('files/antumi-data', { file, ...p })
     for (const u of code.urls) network(add, facts, origins, u, { file, line: u.line, excerpt: u.excerpt })
     for (const h of code.hostCalls) {
       const where = { file, line: h.line }

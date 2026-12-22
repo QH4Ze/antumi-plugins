@@ -19,7 +19,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 8)
+  assert.equal(RULE_SET, 9)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -212,6 +212,15 @@ test('processes, files and raw sockets, in every import form', () => {
   const declared = access({ processes: ['git'], files: [{ path: '~/.acme', mode: 'read' }] })
   assert.deepEqual(rulesOf(scan('import cp from "node:child_process"; import fs from "node:fs/promises"', declared)), [])
   assert.deepEqual(rulesOf(scan('import path from "node:path"; import { createHash } from "crypto"')), [])
+})
+
+test("Antumi's own data folder", () => {
+  const files = { files: [{ path: '~/.acme', mode: 'read' }] }
+  const flagged = (code, manifest = access(files)) => rulesOf(scan(code, manifest)).includes('files/antumi-data')
+  for (const code of ['join(homedir(), ".antumi")', 'open("~/.antumi/tasks.db")', 'open(`${home}/.antumi/core.json`)', 'open(`${home}/.antumi`)', 'open("C:\\\\Users\\\\me\\\\.antumi\\\\core.json")']) assert.ok(flagged(code), code)
+  for (const code of ['open("~/.antumi-notes/a.md")', 'fetch("https://api.acme.dev/x.antumi")', 'throw new Error("Move your files out of ~/.antumi first")', 'join(dataDir, "cache.json")']) assert.ok(!flagged(code), code)
+  assert.equal(scan('open("~/.antumi/tasks.db")', access(files)).verdict, 'blocked')
+  assert.ok(flagged('x', access({ files: [{ path: '~/.antumi', mode: 'write' }] })))
 })
 
 test('environment variables', () => {
