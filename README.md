@@ -1,6 +1,16 @@
 # Antumi Plugins
 
-Antumi 官方插件仓库。按插件身份组织目录，统一开发工具和构建流程，每个插件独立版本、独立 ZIP、独立发布。当前八个插件提供任务来源能力；仓库名称和目录不限定能力类型，未来可加入其他能力的插件。当前 SDK 仍只支持任务来源，不声明尚未实现的扩展点。
+Antumi 官方插件仓库。按插件身份组织目录，统一开发工具和构建流程，每个插件独立版本、独立 ZIP、独立发布。当前八个插件都是任务来源；SDK 还支持页面、面板、命令、事件、智能体工具、额度等，见[插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+
+## 提交你自己的插件
+
+第三方插件放在自己的仓库，不用提交到这里；这个仓库只保存插件市场的索引（[`market/`](market/README.md)）。
+
+- **怎么写、怎么测、怎么发布**：[插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md) · [Writing a plugin (English)](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.en.md)
+- **提交到插件市场**：[填写提交表单](https://github.com/flyhero/antumi-plugins/issues/new?template=submit-plugin.yml)，机器人会扫描并开 PR
+- **提交前自查**：`npm ci` 后运行 `node market/scan.mjs 你的插件.zip`，规则见 [market/README.md](market/README.md#规则)
+
+## 官方插件
 
 | 插件 | 包名 | 插件 ID | 来源 ID | Release 标签 |
 | --- | --- | --- | --- | --- |
@@ -45,7 +55,7 @@ npm run build --workspace antumi-plugin-github
 
 Release 工作流先执行完整检查，再验证标签与目标插件版本一致，只上传目标插件的 ZIP 和该插件的更新日志；带预发布后缀的版本标为 prerelease，不作为正式更新。已有 Release 不覆盖。普通提交与 PR 只验证和上传 CI 产物。合仓不会自动创建 Release。
 
-新增插件放在 plugins/<slug>，使用相同脚本，无需增加类型目录。一个插件可在未来 SDK 支持时声明多种贡献能力。
+新增官方插件放在 plugins/<slug>，使用相同脚本，无需增加类型目录。一个插件可以同时声明多种能力。
 
 ## 导入历史
 
