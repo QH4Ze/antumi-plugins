@@ -19,7 +19,7 @@ const scan = (code, manifest = {}, options) => scanPackage(packageOf({ 'main.mjs
 const access = (extra) => ({ access: { antumi: [], network: [], files: [], processes: [], ...extra } })
 
 test('every rule has a block or review severity and the rule set is versioned', () => {
-  assert.equal(RULE_SET, 12)
+  assert.equal(RULE_SET, 13)
   for (const [id, [severity, message]] of Object.entries(RULES)) {
     assert.match(id, /^[a-z]+\/[a-z-]+$/)
     assert.ok(severity === 'block' || severity === 'review', id)
@@ -32,13 +32,13 @@ test('a clean code plugin and a clean data pack pass', () => {
   assert.equal(code.verdict, 'clean')
   assert.equal(code.ruleSet, RULE_SET)
   assert.equal(code.package.sha256.length, 64)
-  const pack = scanPackage(packageOf({ 'skills/a/SKILL.md': '# a' }, { entry: null, contributes: { skills: [{ path: 'skills/a/SKILL.md' }] } }))
+  const pack = scanPackage(packageOf({ 'skills/a/SKILL.md': '# a' }, { entry: null, contributes: { skills: [{ path: 'skills/a' }] } }))
   assert.equal(pack.verdict, 'clean')
   assert.equal(pack.package.code, false)
 })
 
 test('an MCP script counts as code and is read by every code rule', () => {
-  const mcp = (code, manifest = {}, name = 'srv.mjs') => scanPackage(packageOf({ 'skills/a.md': 'x', [name]: code }, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }], mcpServers: [{ name: 's', main: name }] }, ...manifest }))
+  const mcp = (code, manifest = {}, name = 'srv.mjs') => scanPackage(packageOf({ 'skills/a/SKILL.md': 'x', [name]: code }, { entry: null, contributes: { skills: [{ path: 'skills/a' }], mcpServers: [{ name: 's', main: name }] }, ...manifest }))
   const clean = mcp('export const ready = true\n')
   assert.equal(clean.verdict, 'clean')
   assert.equal(clean.package.code, true)
@@ -52,34 +52,45 @@ test('an MCP script counts as code and is read by every code rule', () => {
   assert.deepEqual(rulesOf(mcp('console.log(1)', {}, 'srv.ts')), ['package/mcp-main-not-script'])
   // The index must say the package has code.
   const entry = { id: 'acme.demo', version: '1.0.0', code: false, contributes: ['mcpServers', 'skills'], access: { antumi: [], network: [], files: [], processes: [] } }
-  assert.ok(rulesOf(scanPackage(packageOf({ 'skills/a.md': 'x', 'srv.mjs': 'export {}' }, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }], mcpServers: [{ name: 's', main: 'srv.mjs' }] } }), { indexEntry: entry })).includes('index/mismatch'))
+  assert.ok(rulesOf(scanPackage(packageOf({ 'skills/a/SKILL.md': 'x', 'srv.mjs': 'export {}' }, { entry: null, contributes: { skills: [{ path: 'skills/a' }], mcpServers: [{ name: 's', main: 'srv.mjs' }] } }), { indexEntry: entry })).includes('index/mismatch'))
+})
+
+test('a skill is a folder with a SKILL.md, and a pet a folder', () => {
+  const pack = (files, contributes) => rulesOf(scanPackage(packageOf(files, { entry: null, contributes })))
+  const skills = { skills: [{ path: 'skills/a' }] }
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'skills/a/notes.md': 'x' }, skills), [])
+  assert.deepEqual(pack({ 'skills/a/notes.md': 'x' }, skills), ['package/contributed-path-missing'])
+  assert.deepEqual(pack({ 'skills/a.md': 'x' }, { skills: [{ path: 'skills/a.md' }] }), ['package/contributed-path-missing'])
+  const pets = { pets: [{ path: 'pets/cat' }] }
+  assert.deepEqual(pack({ 'pets/cat/manifest.json': '{}' }, pets), [])
+  assert.deepEqual(pack({ 'pets/cats/manifest.json': '{}' }, pets), ['package/contributed-path-missing'])
 })
 
 test('package structure', () => {
-  const pack = (files, manifest) => rulesOf(scanPackage(packageOf(files, { entry: null, contributes: { skills: [{ path: 'skills/a.md' }] }, ...manifest })))
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'tools.mjs': 'x' }), ['package/undeclared-code'])
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'srv.mjs': 'x' }, { contributes: { skills: [{ path: 'skills/a.md' }], mcpServers: [{ name: 's', main: 'srv.mjs' }] } }), [])
+  const pack = (files, manifest) => rulesOf(scanPackage(packageOf(files, { entry: null, contributes: { skills: [{ path: 'skills/a' }] }, ...manifest })))
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'tools.mjs': 'x' }), ['package/undeclared-code'])
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'srv.mjs': 'x' }, { contributes: { skills: [{ path: 'skills/a' }], mcpServers: [{ name: 's', main: 'srv.mjs' }] } }), [])
   assert.deepEqual(pack({}), ['package/contributed-path-missing'])
   assert.deepEqual(rulesOf(scanPackage(packageOf({ 'main.mjs': null }))), ['package/entry-missing'])
-  assert.ok(pack({ 'skills/a.md': 'x', '../evil.mjs': 'x' }).includes('package/path-escape'))
-  assert.ok(pack({ 'skills/a.md': 'x', 'a\\b': 'x' }).includes('package/path-escape'))
-  assert.ok(pack({ 'skills/a.md': 'x', '/abs': 'x' }).includes('package/path-escape'))
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'lib/a.node': 'x' }), ['package/native-binary'])
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'data.bin': Uint8Array.of(0x7f, 0x45, 0x4c, 0x46, 1, 1) }), ['package/native-binary'])
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'blob': Uint8Array.of(0xcf, 0xfa, 0xed, 0xfe, 7, 0) }), ['package/native-binary'])
+  assert.ok(pack({ 'skills/a/SKILL.md': 'x', '../evil.mjs': 'x' }).includes('package/path-escape'))
+  assert.ok(pack({ 'skills/a/SKILL.md': 'x', 'a\\b': 'x' }).includes('package/path-escape'))
+  assert.ok(pack({ 'skills/a/SKILL.md': 'x', '/abs': 'x' }).includes('package/path-escape'))
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'lib/a.node': 'x' }), ['package/native-binary'])
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'data.bin': Uint8Array.of(0x7f, 0x45, 0x4c, 0x46, 1, 1) }), ['package/native-binary'])
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'blob': Uint8Array.of(0xcf, 0xfa, 0xed, 0xfe, 7, 0) }), ['package/native-binary'])
   const pe = new Uint8Array(0x100)
   pe.set([0x4d, 0x5a], 0)
   pe[0x3c] = 0x80
   pe.set([0x50, 0x45, 0, 0], 0x80)
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'tool.dat': pe }), ['package/native-binary'])
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'run.sh': '#!/bin/sh' }), ['package/executable-file'])
-  assert.deepEqual(pack({ 'skills/a.md': 'x', 'page.html': '<script>x</script>' }), ['package/markup-script'])
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'tool.dat': pe }), ['package/native-binary'])
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'run.sh': '#!/bin/sh' }), ['package/executable-file'])
+  assert.deepEqual(pack({ 'skills/a/SKILL.md': 'x', 'page.html': '<script>x</script>' }), ['package/markup-script'])
 })
 
 test('symlinks and executable bits are found in the ZIP directory', () => {
   const entries = {
-    'manifest.json': strToU8(JSON.stringify({ id: 'acme.demo', version: '1.0.0', engines: { antumi: '>=0.20.0' }, contributes: { skills: [{ path: 'a.md' }] } })),
-    'a.md': strToU8('x'),
+    'manifest.json': strToU8(JSON.stringify({ id: 'acme.demo', version: '1.0.0', engines: { antumi: '>=0.20.0' }, contributes: { skills: [{ path: 'a' }] } })),
+    'a/SKILL.md': strToU8('x'),
     link: [strToU8('/etc/passwd'), { os: 3, attrs: (0o120777 << 16) >>> 0 }],
     tool: [strToU8('x'), { os: 3, attrs: (0o100755 << 16) >>> 0 }]
   }
@@ -367,8 +378,8 @@ test('a new version is compared with the previous one', () => {
   const other = scanPackage(packageOf({}, { id: 'acme.other' }), { previous: before })
   assert.ok(rulesOf(other).includes('index/previous-mismatch'))
   // A pack that gains code widens access even though no list grew.
-  const pack = packageOf({ 'a.md': 'x' }, { entry: null, contributes: { skills: [{ path: 'a.md' }] } })
-  const grown = packageOf({ 'a.md': 'x', 'main.mjs': 'export {}' }, { contributes: { skills: [{ path: 'a.md' }] } })
+  const pack = packageOf({ 'a/SKILL.md': 'x' }, { entry: null, contributes: { skills: [{ path: 'a' }] } })
+  const grown = packageOf({ 'a/SKILL.md': 'x', 'main.mjs': 'export {}' }, { contributes: { skills: [{ path: 'a' }] } })
   assert.equal(scanPackage(grown, { previous: pack }).accessWidened, true)
 })
 

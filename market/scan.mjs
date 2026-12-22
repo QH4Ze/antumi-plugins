@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, isAntumiPath, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { BACKEND_KINDS, BEFORE_TOOL_SCOPES, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { BACKEND_KINDS, BEFORE_TOOL_SCOPES, PROMPT_CONTEXT_SCOPES, accessItems, contributedFiles, contributedFolders, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
 import { styleFileProblem } from './style-files.mjs'
 import { EVENT_SCOPES, HOST_METHODS } from './host-methods.mjs'
 import { renderMarkdown } from './scan-report.mjs'
@@ -23,7 +23,9 @@ import { renderMarkdown } from './scan-report.mjs'
 //     host methods that manage conversations and edit tasks.
 // 11: quotas shown in the status bar.
 // 12: manual daily check-ins for plugin quotas.
-export const RULE_SET = 12
+// 13: a skill is a folder with a SKILL.md and a pet a folder, as the app requires; both used to be blocked.
+//     A page's host.call is a call to the plugin's own backend, not a host method.
+export const RULE_SET = 13
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -180,9 +182,12 @@ function analyze(bytes) {
     }
   }
   if (manifest.entry && !names.has(manifest.entry.main)) add('package/entry-missing', { file: manifest.entry.main })
-  for (const path of contributedPaths(manifest)) if (!names.has(path)) add('package/contributed-path-missing', { file: path })
+  for (const path of contributedFiles(manifest)) if (!names.has(path)) add('package/contributed-path-missing', { file: path })
+  for (const path of contributedFolders(manifest)) if (![...names].some((name) => name.startsWith(`${path}/`))) add('package/contributed-path-missing', { file: path })
   // Antumi runs an MCP script on Node, and only a .js/.mjs/.cjs file is read by the code rules below.
   for (const main of mcpMains(manifest)) if (!SCRIPT.test(main)) add('package/mcp-main-not-script', { file: main })
+  const frames = framedEntries(manifest).filter((entry) => entry.includes('/')).map((entry) => entry.slice(0, entry.lastIndexOf('/') + 1))
+  const inFrame = (file) => frames.some((directory) => file.startsWith(directory))
   const allowedScripts = new Set([...(manifest.entry ? [manifest.entry.main] : []), ...mcpMains(manifest)])
   if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name)) add('package/undeclared-code', { file: name })
   // The app refuses a frame whose entry is not an HTML file in a directory of its own, since the whole
@@ -242,7 +247,9 @@ function analyze(bytes) {
     }
     for (const p of code.antumiPaths) add('files/antumi-data', { file, ...p })
     for (const u of code.urls) network(add, facts, origins, u, { file, line: u.line, excerpt: u.excerpt })
-    for (const h of code.hostCalls) {
+    // In a page, host is the page's bridge (connect()): its calls reach the plugin's own backend and
+    // never Antumi's host, which checks scopes at run time whatever file a call comes from.
+    if (!inFrame(file)) for (const h of code.hostCalls) {
       const where = { file, line: h.line }
       if (h.method === null) add('host/dynamic-method', { ...where, excerpt: h.excerpt, detail: 'dynamic' })
       else if (!Object.hasOwn(HOST_METHODS, h.method)) { if (h.via === 'host') add('host/unknown-method', { ...where, excerpt: h.excerpt, detail: h.method }) }

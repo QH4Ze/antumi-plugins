@@ -68,6 +68,15 @@ test('a method missing from the table says to refresh it, and Function.prototype
   assert.deepEqual(rulesOf(backend('export const run = (c) => { const h = c.host; return h.call("tasks.get", {}) }\n', grants('notify'))), ['host/scope-missing'])
 })
 
+test('a page calls its own backend, so its host.call names no host method', () => {
+  const page = 'const host = await connect()\nhost.call("list")\nhost.call("tasks.list")\nhost.call(name)\n'
+  const packed = (main) => scanPackage(packageOf({ 'main.mjs': main, 'page/index.html': '<p></p>', 'page/page.js': page }, { contributes: { pages: [{ id: 'p', label: 'P', entry: 'page/index.html' }] }, ...grants() }))
+  const clean = packed('export const ready = true\n')
+  assert.deepEqual(rulesOf(clean), [])
+  // The backend beside it is still checked.
+  assert.deepEqual(rulesOf(packed('export const run = (c) => c.host.call("tasks.list", {})\n')), ['host/scope-missing'])
+})
+
 test('a subscribed event needs its scope, and declarations need an access list at all', () => {
   const events = (list, extra = {}) => scanPackage(packageOf({}, { contributes: { events: list }, ...extra }))
   assert.deepEqual(rulesOf(events(['task.statusChanged'], grants('tasks:read'))), [])

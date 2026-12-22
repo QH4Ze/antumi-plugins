@@ -341,11 +341,15 @@ export function readManifest(bytes) {
 
 export const contributionKinds = (manifest) => Object.keys(manifest.contributes).sort()
 
-// Paths the ZIP must hold for what the manifest contributes.
-export function contributedPaths(manifest) {
-  const { skills = [], pets = [], mcpServers = [], markdownThemes = [], palettes = [] } = manifest.contributes
-  return [...skills.map((i) => i.path), ...pets.map((i) => i.path), ...framedEntries(manifest), ...mcpServers.filter((i) => i.main).map((i) => i.main), ...markdownThemes.map((i) => i.path), ...palettes.map((i) => i.path)]
+// Files the ZIP must hold for what the manifest contributes. A skill is a folder with a SKILL.md, as the
+// app requires; ZIPs often carry no entry for the folder itself, so the file is what is looked for.
+export function contributedFiles(manifest) {
+  const { skills = [], mcpServers = [], markdownThemes = [], palettes = [] } = manifest.contributes
+  return [...skills.map((i) => `${i.path}/SKILL.md`), ...framedEntries(manifest), ...mcpServers.filter((i) => i.main).map((i) => i.main), ...markdownThemes.map((i) => i.path), ...palettes.map((i) => i.path)]
 }
+
+// Folders it must hold: a pet is one, whatever files are in it.
+export const contributedFolders = (manifest) => (manifest.contributes.pets ?? []).map((i) => i.path)
 
 // The HTML a frame is served from: a page's entry, or a frame view's.
 export const framedEntries = (manifest) => [...(manifest.contributes.pages ?? []).map((i) => i.entry), ...(manifest.contributes.views ?? []).filter((i) => i.entry).map((i) => i.entry)]
