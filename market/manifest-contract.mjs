@@ -1,23 +1,23 @@
 // The manifest fields the scan reads. Antumi's SDK predates some of them, so this is validated here
 // rather than through the SDK schema.
 
+import { gte, valid, validRange } from 'semver'
 import { EVENT_SCOPES } from './host-methods.mjs'
 import { isSafePath } from './plugin-archive.mjs'
 import { promptPatternProblem } from './prompt-pattern.mjs'
 
 export const SCOPES = ['tasks:read', 'tasks:write', 'tasks:edit', 'conversations:read', 'conversations:content', 'conversations:send', 'conversations:manage', 'tools:refuse', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
-export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'quotas', 'markdownThemes', 'palettes']
+export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'quotas', 'checkins', 'markdownThemes', 'palettes']
 // Declarations whose code runs in the plugin's backend when they fire (rule set 2).
-// Mentions (rule set 4), an agent's tools (rule set 10) and quotas (rule set 11) are answered by the backend too;
 // promptContext and beforeTool have scope rules of their own.
-export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions', 'tools', 'quotas']
+export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions', 'tools', 'quotas', 'checkins']
 // What a promptContext reads and adds to, so both scopes are needed (PROMPT_CONTEXT_SCOPES in the protocol).
 export const PROMPT_CONTEXT_SCOPES = ['conversations:content', 'conversations:send']
 // What a beforeTool reads and may do (BEFORE_TOOL_SCOPES in the protocol).
 export const BEFORE_TOOL_SCOPES = ['conversations:content', 'tools:refuse']
 const BEFORE_TOOL_KINDS = ['command', 'edit', 'other']
 // Lists the app caps below the generic 64.
-const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16, quotas: 4 }
+const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16, quotas: 4, checkins: 4 }
 const VIEW_SLOTS = ['panel', 'overview']
 const VIEW_RENDERS = ['declarative', 'frame']
 const ID32 = /^[a-z][a-z0-9-]{0,31}$/
@@ -159,6 +159,23 @@ function toolProblem(item) {
   return null
 }
 
+const CHECKINS_SINCE = '0.23.4-beta.3'
+
+// An older host can install a plugin while discarding its check-ins. Match the app's explicit floor
+// on every alternative, even for ranges semver could otherwise infer a lower bound for.
+function checkinEnginesReady(range) {
+  if (!isText(range, 100) || !validRange(range)) return false
+  return range.split('||').every((alternative) => alternative.trim().split(/\s+/).some((part) => {
+    const version = /^>=(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(part)?.[1]
+    return version && valid(version) && gte(version, CHECKINS_SINCE)
+  }))
+}
+
+function isTimeZone(zone) {
+  if (!isText(zone, 64) || !/^[A-Za-z]/.test(zone)) return false
+  try { return Boolean(new Intl.DateTimeFormat('en', { timeZone: zone })) } catch { return false }
+}
+
 // Returns { manifest } (normalised) or { errors }.
 export function readManifest(bytes) {
   let raw
@@ -243,6 +260,12 @@ export function readManifest(bytes) {
           if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.title) || !isTranslated(item.translations, 'title')) fail(`${at} needs an id and a title`)
           if (item.icon !== undefined && !isIcon(item.icon)) fail(`${at}.icon must be { path, fill? } holding SVG path commands and numbers only, up to 2048 characters`)
         }
+        else if (kind === 'checkins') {
+          if (Object.keys(item).some((key) => !['id', 'target', 'timeZone'].includes(key))) fail(`${at} takes only id, target and timeZone`)
+          if (typeof item.id !== 'string' || !ID32.test(item.id)) fail(`${at} needs a valid id`)
+          if (!isTimeZone(item.timeZone)) fail(`${at}.timeZone must be an IANA time zone`)
+          if (!isObject(item.target) || Object.keys(item.target).length !== 1 || typeof item.target.quota !== 'string' || !ID32.test(item.target.quota)) fail(`${at}.target must be { quota }`)
+        }
         else if (kind === 'tools') {
           const problem = toolProblem(item)
           if (problem) fail(`${at} ${problem}`)
@@ -253,10 +276,18 @@ export function readManifest(bytes) {
           else if (item.url !== undefined && !(typeof item.url === 'string' && item.url.startsWith('https://') && URL.canParse(item.url))) fail(`${at}.url must be https`)
         }
       })
-      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', tools: 'name', quotas: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
+      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', tools: 'name', quotas: 'id', checkins: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
       const names = kind === 'events' ? list : identity ? list.map((item) => item?.[identity]) : []
       if (new Set(names).size !== names.length) fail(`contributes.${kind} lists the same ${identity ?? 'event'} twice`)
       if (list.length) contributes[kind] = list
+    }
+    if (contributes.quotas && !entry) fail('contributes.quotas requires a node entry')
+    if (contributes.checkins) {
+      if (!checkinEnginesReady(raw.engines?.antumi)) fail(`engines.antumi must specify >=${CHECKINS_SINCE} or later in every range for check-ins`)
+      const quotas = new Set((contributes.quotas ?? []).map((quota) => quota?.id))
+      const targets = contributes.checkins.map((item) => item?.target?.quota).filter((id) => typeof id === 'string')
+      if (new Set(targets).size !== targets.length) fail('contributes.checkins targets the same quota twice')
+      for (const id of targets) if (!quotas.has(id)) fail(`contributes.checkins targets undeclared quota ${id}`)
     }
     // A view and a page share one namespace of ids.
     const pageIds = new Set((contributes.pages ?? []).map((item) => item.id))

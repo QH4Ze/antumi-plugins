@@ -168,6 +168,40 @@ test('the contract reads quotas, refuses what the app refuses, and asks for an a
   assert.deepEqual(rulesOf(scanPackage(packageOf({}, { contributes: { quotas: [quota()] }, access: null }))), ['access/backend-without-access'])
 })
 
+const daily = { id: 'daily', target: { quota: 'points' }, timeZone: 'Asia/Shanghai' }
+const points = { id: 'points', title: 'Points' }
+const dailyPlan = { checkins: [daily], quotas: [points] }
+
+test('daily check-ins appear in the index and run under the backend access rules', () => {
+  const manifest = { contributes: dailyPlan, engines: { antumi: '>=0.23.4-beta.3 <1.0.0' } }
+  const report = scanPackage(packageOf({}, { ...manifest, ...grants() }))
+  assert.equal(report.verdict, 'clean')
+  assert.deepEqual(report.indexEntry.contributes, ['checkins', 'quotas'])
+  assert.deepEqual(rulesOf(scanPackage(packageOf({}, { ...manifest, access: null }))), ['access/backend-without-access'])
+  assert.throws(() => scanPackage(packageOf({}, { ...manifest, entry: null })), /entry/)
+})
+
+test('each check-in needs a unique id, one local quota and an IANA time zone', () => {
+  assert.deepEqual(read(dailyPlan).manifest.contributes, dailyPlan)
+  refused({ checkins: [daily] }, /undeclared quota/)
+  refused({ ...dailyPlan, checkins: [daily, { ...daily, id: 'extra' }] }, /same quota twice/)
+  refused({ quotas: [points, { id: 'extra', title: 'Extra' }], checkins: [daily, { ...daily, target: { quota: 'extra' } }] }, /same id twice/)
+  refused({ ...dailyPlan, checkins: Array(5).fill(daily) }, /up to 4/)
+  for (const change of [{ id: 'Bad' }, { timeZone: 'Mars/Base' }, { timeZone: '+08:00' }, { timeZone: null }, { target: { agent: 'other' } }, { target: { quota: 'points', extra: true } }, { mode: 'automatic' }]) {
+    refused({ ...dailyPlan, checkins: [{ ...daily, ...change }] }, /checkins/)
+  }
+  refused({ ...dailyPlan, checkins: [null] }, /must be an object/)
+  refused({ ...dailyPlan, quotas: [null] }, /must be an object/)
+})
+
+test('all engine alternatives exclude hosts that silently discard check-ins', () => {
+  const readRange = (antumi) => readManifest(Buffer.from(JSON.stringify({ id: 'acme.demo', version: '1.0.0', engines: { antumi }, entry: { runtime: 'node', main: 'main.mjs' }, contributes: dailyPlan })))
+  for (const range of ['>=0.23.4-beta.3', '>=0.23.4-beta.10', '<1.0.0 >=0.24.0', '>=0.23.4 || >=1.0.0']) assert.ok(readRange(range).manifest, range)
+  for (const range of [null, '*', '>=0.23.4-beta.2', '>=0.23.4-alpha.10', '^0.23.4', '~0.23.4', '>=0.24.0 || *', '>=0.24.0 || >=0.10.0', '>=0.24.0 garbage']) {
+    assert.match(readRange(range).errors.join(' '), /engines.antumi/)
+  }
+})
+
 // The tables of the app's own tests, read from the main repository so the two cannot drift silently.
 // Without ANTUMI_REPO the copies below still run.
 const repository = process.env.ANTUMI_REPO
