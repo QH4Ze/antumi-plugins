@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, isAntumiPath, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { BACKEND_KINDS, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { BACKEND_KINDS, BEFORE_TOOL_SCOPES, PROMPT_CONTEXT_SCOPES, accessItems, contributedPaths, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
 import { styleFileProblem } from './style-files.mjs'
 import { EVENT_SCOPES, HOST_METHODS } from './host-methods.mjs'
 import { renderMarkdown } from './scan-report.mjs'
@@ -19,7 +19,9 @@ import { renderMarkdown } from './scan-report.mjs'
 // 7: an icon may be an .svg or .png the package ships, held to the app's file checks and listed as a data URL.
 // 8: the backend entry may use process.env as a whole, and value.startsWith('https://') is not a URL.
 // 9: a path into Antumi's own data folder is a block.
-export const RULE_SET = 9
+// 10: tools for agents, beforeTool (which needs its two scopes), title bar and composer buttons, and the
+//     host methods that manage conversations and edit tasks.
+export const RULE_SET = 10
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -63,9 +65,10 @@ export const RULES = {
   'host/unknown-method': ['review', 'A host method this scan does not know: a typo, one Antumi does not have, or one newer than the scan table'],
   'events/scope-missing': ['block', 'A subscribed event needs a scope that access.antumi does not list'],
   'prompt/scope-missing': ['block', 'A promptContext needs conversations:content and conversations:send in access.antumi'],
+  'hook/scope-missing': ['block', 'A beforeTool needs conversations:content and tools:refuse in access.antumi'],
   'styles/palette-invalid': ['block', 'A palette file the app would refuse: too large, not JSON, the wrong shape, or a value that is not a plain colour'],
   'styles/theme-invalid': ['block', 'A Markdown theme file the app would refuse: too large, not JSON, or the wrong shape'],
-  'access/backend-without-access': ['block', 'Declares events, schedules or commands but has no access, so Antumi would refuse everything it asks for'],
+  'access/backend-without-access': ['block', 'Declares events, schedules, commands, mentions or tools but has no access, so Antumi would refuse everything it asks for'],
   'index/mismatch': ['block', 'The manifest does not match the index entry'],
   'index/previous-mismatch': ['block', 'The previous package is another plugin']
 }
@@ -254,6 +257,9 @@ function analyze(bytes) {
   }
   if (manifest.contributes.promptContext) {
     for (const scope of PROMPT_CONTEXT_SCOPES) if (!granted(scope)) add('prompt/scope-missing', { file: 'manifest.json', excerpt: `promptContext needs ${scope}`, detail: scope })
+  }
+  if (manifest.contributes.beforeTool) {
+    for (const scope of BEFORE_TOOL_SCOPES) if (!granted(scope)) add('hook/scope-missing', { file: 'manifest.json', excerpt: `beforeTool needs ${scope}`, detail: scope })
   }
   const backend = BACKEND_KINDS.filter((kind) => manifest.contributes[kind]?.length)
   if (backend.length && !manifest.hasAccess) add('access/backend-without-access', { file: 'manifest.json', excerpt: `declares ${backend.join(', ')}`, detail: backend.join(',') })

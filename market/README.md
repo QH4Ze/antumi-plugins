@@ -66,7 +66,7 @@ PR 上的 Market scan 工作流按条目里的地址下载 Release 资产，核�
 | 进程与文件 | `process/undeclared`、`files/undeclared`、`files/antumi-data`（block） | 引入 `child_process`、`worker_threads`、`cluster` 需要非空 `access.processes`；引入 `fs`、`fs/promises` 需要非空 `access.files`。覆盖 `import`、`import()`、`require`、`__require`、`createRequire`、`process.getBuiltinModule`。 `files/antumi-data`：代码或 `access.files` 里出现 Antumi 自己的数据目录（`~/.antumi`）就拦下，插件用自己的 `dataDir` 和宿主方法；带空格的一句话不算路径。 |
 | 环境变量 | `env/undeclared`、`env/dynamic-read`（block）；`env/runtime-variable`、`env/whole-object`（review） | 读取的 `process.env.NAME` 必须在 `env` 里；`process.env[x]` 为 block；展开、遍历或整体传递 `process.env` 为 review，后台入口（`entry.main`）除外：Antumi 启动它时只交给它 `env` 里声明的变量，MCP 脚本则带着 agent 的全部环境变量；`NODE_ENV`、`NO_COLOR`、`*_PROXY` 等常见运行时变量为 review。 |
 | 宿主调用与事件 | `host/scope-missing`、`events/scope-missing`、`access/backend-without-access`（block）；`host/dynamic-method`、`host/unknown-method`（review） | 插件的后台可以向 Antumi 要数据（任务、会话、代码改动等）。代码里每个宿主调用的方法，对应的范围都必须写在 `access.antumi` 里：扫描找出 `host.call('方法名', …)`（接收者叫 `host`，含 `context.host`）和存储的简写 `host.storage.get/set/delete/keys`，按 `host-methods.mjs` 里的「方法 → 范围」表核对。订阅的每个事件所需的范围同样必须在 `access.antumi` 里。声明了 `events`、`schedules` 或 `commands` 却完全没有 `access` 的插件被拦下，因为 Antumi 会拒绝它向宿主要的一切。方法名不是字符串字面量的调用为 `review`，表里没有的方法也是 `review`（可能是拼错，也可能是表该更新了）。 |
-| 界面与外观 | `prompt/scope-missing`、`styles/palette-invalid`、`styles/theme-invalid`、`package/page-directory`（block） | 见下。 |
+| 界面、钩子与外观 | `prompt/scope-missing`、`hook/scope-missing`、`styles/palette-invalid`、`styles/theme-invalid`、`package/page-directory`（block） | 见下。 |
 | 与索引一致 | `index/mismatch`、`index/previous-mismatch`（block） | `--index-entry` 时，id、版本、`icon`、`access`、`code`、`contributes` 必须与条目相同（图标文件按 `data` URL 逐字比较）；`--previous` 的包必须是同一个插件。 |
 
 **网络规则的细节。** 从 AST 的字符串字面量和模板开头里取出 `http(s)://`、`ws(s)://` 地址。主机按「源」精确匹配 `access.network` 与 `browserSites` 的 `origin`/`requestOrigins`：不支持通配，子域名要单独列（`api.acme.dev` 不覆盖 `acme.dev`），显式端口要与声明相同（默认端口等价），`wss` 按 `https`、`ws` 按 `http` 对待。`localhost`、回环地址、`example.*` 等保留域名，以及标准标识用的地址（W3C、JSON Schema、WHATWG、IETF、MDN 等，及 `.dtd`/`.xsd` 路径）不检查。整个字符串就是一个地址时视为请求目标，未声明为 `block`；地址夹在一句话里（多见于依赖的报错或文档链接）只算 `review`，因为无法确定它是不是被请求。`https://${host}` 这类主机在运行时才拼出来的为 `review`（只有协议头、作为 `.startsWith()` 参数的字面量是检查，不算地址），且这类插件（例如用户自填站点地址）无法在静态声明里列全；这类插件可在 `access` 里写 `networkFromSettings: true`，但代码里写死的主机仍须由 `access.network` 或 `browserSites` 覆盖。
@@ -99,3 +99,8 @@ PR 上的 Market scan 工作流按条目里的地址下载 Release 资产，核�
 - `frame` 视图的 `entry` 与页面入口一样处理：必须在包内，其中的 `<script>` 报 `package/markup-script`，目录里的 JS 过全部代码规则；另加 `package/page-directory`：入口必须是子目录里的 `.html`，且该目录不能包含插件入口（目录里的东西都会交给框架，后台不该被它读到）。这条也适用于 `pages`。
 - `host-methods.mjs` 同步加入了 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（无需范围）和 `chat.card`（`conversations:send`），来源是协议的 `pluginViewHostMethods`。
 - `contributions.test.mjs` 在设置 `ANTUMI_REPO` 时，从主仓库的 `plugin-styles.test.ts` 与 `plugin-prompt-match.test.ts` 里读出应用自己的取值表，逐项核对移植的代码；没有设置时用测试里的副本。
+
+**工具、动手前拦下和按钮（规则集 10）。** `contributes` 还认 `tools`（最多 16 个，`name` 不重复，`inputSchema` 最多 8 KiB、顶层不能有 `oneOf`、`anyOf`、`allOf`、`$ref`）、`beforeTool`（是一个对象：`label` 加 `match`，`match.kinds` 必填，`keywords` 和 `pattern` 的限制同 `promptContext`）、`menus` 的 `titlebar` 与 `composer`，以及命令的 `icon`（只能是一条 SVG 路径）。`tools` 由后台回答，没有 `access` 会被 `access/backend-without-access` 拦下。
+- `hook/scope-missing`：声明了 `beforeTool` 却缺 `conversations:content` 或 `tools:refuse`（缺哪个报哪个），应用会拒绝这样的清单。
+- 新的范围 `conversations:manage`、`tasks:edit`、`tools:refuse` 和对应的宿主方法已加入；旧版本没有、新版本加上，算扩大访问。
+- 扫描不判断工具的说明写得对不对，也不判断标了 `readOnly` 的工具是否真的只读：这两样要人看。

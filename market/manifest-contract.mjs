@@ -5,20 +5,24 @@ import { EVENT_SCOPES } from './host-methods.mjs'
 import { isSafePath } from './plugin-archive.mjs'
 import { promptPatternProblem } from './prompt-pattern.mjs'
 
-export const SCOPES = ['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
-export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'markdownThemes', 'palettes']
+export const SCOPES = ['tasks:read', 'tasks:write', 'tasks:edit', 'conversations:read', 'conversations:content', 'conversations:send', 'conversations:manage', 'tools:refuse', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
+export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'markdownThemes', 'palettes']
 // Declarations whose code runs in the plugin's backend when they fire (rule set 2).
-// Mentions are answered by the backend too (rule set 4); promptContext has its own scope rule.
-export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions']
+// Mentions (rule set 4) and an agent's tools (rule set 10) are answered by the backend too;
+// promptContext and beforeTool have scope rules of their own.
+export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions', 'tools']
 // What a promptContext reads and adds to, so both scopes are needed (PROMPT_CONTEXT_SCOPES in the protocol).
 export const PROMPT_CONTEXT_SCOPES = ['conversations:content', 'conversations:send']
+// What a beforeTool reads and may do (BEFORE_TOOL_SCOPES in the protocol).
+export const BEFORE_TOOL_SCOPES = ['conversations:content', 'tools:refuse']
+const BEFORE_TOOL_KINDS = ['command', 'edit', 'other']
 // Lists the app caps below the generic 64.
-const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8 }
+const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16 }
 const VIEW_SLOTS = ['panel', 'overview']
 const VIEW_RENDERS = ['declarative', 'frame']
 const ID32 = /^[a-z][a-z0-9-]{0,31}$/
 const SETTING_TYPES = ['text', 'url', 'textarea', 'select', 'boolean', 'secret']
-const MENU_PLACES = ['task', 'conversation', 'message', 'file']
+const MENU_PLACES = ['task', 'conversation', 'message', 'file', 'titlebar', 'composer']
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const isCommandId = (value) => typeof value === 'string' && /^[a-z][a-zA-Z0-9.-]{0,63}$/.test(value)
@@ -26,7 +30,7 @@ const isLabel = (value) => typeof value === 'string' && value.length >= 1 && val
 // translations: { en: { <key>? } } as the app reads it.
 const isTranslated = (value, key) => value === undefined || (isObject(value) && isObject(value.en) && (value.en[key] === undefined || isLabel(value.en[key])))
 const isText = (value, max = 4096) => typeof value === 'string' && value.length > 0 && value.length <= max
-// A plugin's or a page's icon as Antumi takes it: one SVG path, path commands and numbers only,
+// A plugin's, a page's or a command's icon as Antumi takes it: one SVG path, path commands and numbers only,
 // never markup or an image address; a stroke on a 20px grid, or with fill a solid mark on 24px.
 export const isIcon = (value) => isObject(value) && Object.keys(value).every((key) => key === 'path' || key === 'fill') && typeof value.path === 'string' && value.path.length >= 1 && value.path.length <= 2048 && /^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(value.path) && (value.fill === undefined || typeof value.fill === 'boolean')
 // Or a logo the package ships, shown in its own colours: an .svg or .png file in the package.
@@ -114,14 +118,44 @@ export const isHttpsOrigin = (value) => {
 // Why a promptContext declaration is refused (one object, not a list), or null.
 function promptContextProblem(item) {
   if (!isObject(item) || !isLabel(item.label) || !isTranslated(item.translations, 'label') || !isObject(item.match)) return 'needs a label and a match'
-  const { keywords, pattern } = item.match
-  if (keywords === undefined && pattern === undefined) return 'match needs keywords or a pattern'
+  if (item.match.keywords === undefined && item.match.pattern === undefined) return 'match needs keywords or a pattern'
+  return matchProblem(item.match)
+}
+
+// Why a beforeTool declaration is refused (one object too), or null. Without keywords or a pattern it
+// is asked about every call of its kinds.
+function beforeToolProblem(item) {
+  if (!isObject(item) || !isLabel(item.label) || !isTranslated(item.translations, 'label') || !isObject(item.match)) return 'needs a label and a match'
+  const { kinds } = item.match
+  if (!Array.isArray(kinds) || !kinds.length || new Set(kinds).size !== kinds.length || !kinds.every((kind) => BEFORE_TOOL_KINDS.includes(kind))) return 'match.kinds must list command, edit or other, each once'
+  return matchProblem(item.match)
+}
+
+function matchProblem({ keywords, pattern }) {
   if (keywords !== undefined && !(Array.isArray(keywords) && keywords.length >= 1 && keywords.length <= 16 && keywords.every((word) => typeof word === 'string' && word.length >= 2 && word.length <= 40))) return 'match.keywords must be 1 to 16 words of 2 to 40 characters'
   if (pattern !== undefined) {
     if (typeof pattern !== 'string') return 'match.pattern must be a string'
     const problem = promptPatternProblem(pattern)
     if (problem) return `match.pattern is refused: ${problem}`
   }
+  return null
+}
+
+// Why a tool given to agents is refused, or null (PluginTool in the protocol's plugin-tools.ts).
+const TOOL_SCHEMA_MAX = 8 * 1024
+const TOOL_SCHEMA_DEPTH = 32
+const nestedWithin = (value, levels) => typeof value !== 'object' || value === null || (levels > 0 && Object.values(value).every((each) => nestedWithin(each, levels - 1)))
+function toolProblem(item) {
+  if (typeof item.name !== 'string' || !/^[a-z][a-z0-9_]{0,23}$/.test(item.name)) return 'needs a name of lowercase letters, digits and _, up to 24 characters'
+  if (!isLabel(item.title) || !isTranslated(item.translations, 'title')) return 'needs a title of up to 64 characters'
+  if (!isText(item.description, 1000)) return 'needs a description of up to 1000 characters'
+  if (item.readOnly !== undefined && item.readOnly !== true) return 'readOnly can only be true'
+  const schema = item.inputSchema
+  if (!isObject(schema) || schema.type !== 'object') return 'inputSchema must be a JSON Schema of type object'
+  if (!nestedWithin(schema, TOOL_SCHEMA_DEPTH)) return `inputSchema nests more than ${TOOL_SCHEMA_DEPTH} deep`
+  if (new TextEncoder().encode(JSON.stringify(schema)).length > TOOL_SCHEMA_MAX) return 'inputSchema is larger than 8 KiB'
+  if (['oneOf', 'anyOf', 'allOf', '$ref'].some((key) => key in schema)) return 'inputSchema takes no oneOf, anyOf, allOf or $ref at its top level'
+  if (schema.properties !== undefined && !(isObject(schema.properties) && Object.keys(schema.properties).every((name) => /^[A-Za-z0-9_.-]{1,64}$/.test(name)))) return 'inputSchema names its properties with letters, digits, _, . and -'
   return null
 }
 
@@ -157,7 +191,7 @@ export function readManifest(bytes) {
       if (kind === 'menus') {
         if (!isObject(list)) fail('contributes.menus must be an object')
         else {
-          for (const [place, ids] of Object.entries(list)) if (!MENU_PLACES.includes(place) || !Array.isArray(ids) || ids.length > 16 || !ids.every(isCommandId)) fail(`contributes.menus.${place} must be a list of up to 16 command ids for task, conversation, message or file`)
+          for (const [place, ids] of Object.entries(list)) if (!MENU_PLACES.includes(place) || !Array.isArray(ids) || ids.length > 16 || !ids.every(isCommandId)) fail(`contributes.menus.${place} must be a list of up to 16 command ids for task, conversation, message, file, titlebar or composer`)
           if (Object.values(list).some((ids) => Array.isArray(ids) && ids.length)) contributes.menus = list
         }
         continue
@@ -166,6 +200,12 @@ export function readManifest(bytes) {
         const problem = promptContextProblem(list)
         if (problem) fail(`contributes.promptContext ${problem}`)
         else contributes.promptContext = list
+        continue
+      }
+      if (kind === 'beforeTool') {
+        const problem = beforeToolProblem(list)
+        if (problem) fail(`contributes.beforeTool ${problem}`)
+        else contributes.beforeTool = list
         continue
       }
       if (!Array.isArray(list) || list.length > (LIST_LIMITS[kind] ?? 64)) { fail(`contributes.${kind} must be a list${LIST_LIMITS[kind] ? ` of up to ${LIST_LIMITS[kind]}` : ''}`); continue }
@@ -195,14 +235,21 @@ export function readManifest(bytes) {
         }
         else if (kind === 'mentions') { if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.label) || !isTranslated(item.translations, 'label')) fail(`${at} needs an id and a label`) }
         else if (kind === 'markdownThemes' || kind === 'palettes') { if (!isText(item.path, 240) || !item.path.endsWith('.json')) fail(`${at}.path must be a .json file`) }
-        else if (kind === 'commands') { if (!isCommandId(item.id) || !isText(item.title, 64)) fail(`${at} needs an id and a title`) }
+        else if (kind === 'commands') {
+          if (!isCommandId(item.id) || !isText(item.title, 64)) fail(`${at} needs an id and a title`)
+          if (item.icon !== undefined && !isIcon(item.icon)) fail(`${at}.icon must be { path, fill? } holding SVG path commands and numbers only, up to 2048 characters`)
+        }
+        else if (kind === 'tools') {
+          const problem = toolProblem(item)
+          if (problem) fail(`${at} ${problem}`)
+        }
         else if (kind === 'mcpServers') {
           if (!isText(item.name, 100)) fail(`${at}.name is required`)
           if (isText(item.main, 1024) === (item.url !== undefined)) fail(`${at} needs exactly one of main or url`)
           else if (item.url !== undefined && !(typeof item.url === 'string' && item.url.startsWith('https://') && URL.canParse(item.url))) fail(`${at}.url must be https`)
         }
       })
-      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
+      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', tools: 'name', markdownThemes: 'path', palettes: 'path' }[kind]
       const names = kind === 'events' ? list : identity ? list.map((item) => item?.[identity]) : []
       if (new Set(names).size !== names.length) fail(`contributes.${kind} lists the same ${identity ?? 'event'} twice`)
       if (list.length) contributes[kind] = list

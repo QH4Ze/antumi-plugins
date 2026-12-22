@@ -27,6 +27,9 @@ test('the tables match the main repository protocol', { skip: repository ? false
   }
   for (const [method, scope] of methods) assert.equal(HOST_METHODS[method], scope, `host method ${method} (scope ${scope}) is missing or different in market/host-methods.mjs: refresh it from the protocol`)
   for (const method of Object.keys(HOST_METHODS)) assert.ok(methods.has(method), `market/host-methods.mjs lists ${method}, which the protocol no longer has`)
+  const scopes = /PLUGIN_ACCESS_SCOPES = \[([^\]]+)\]/.exec(source('plugin-access.ts'))
+  assert.ok(scopes, 'plugin-access.ts no longer lists PLUGIN_ACCESS_SCOPES: update this test')
+  assert.deepEqual([...SCOPES].sort(), [...scopes[1].matchAll(/'([a-z:]+)'/g)].map((match) => match[1]).sort(), 'SCOPES in market/manifest-contract.mjs is not the protocol\'s list')
   const events = new Map([...source('plugin-events.ts').matchAll(/^ {2}'([a-zA-Z.]+)': (null|'[a-z:]+')/gm)].map((match) => [match[1], match[2] === 'null' ? null : match[2].slice(1, -1)]))
   for (const [event, scope] of events) assert.equal(EVENT_SCOPES[event], scope, `event ${event} (scope ${scope}) is missing or different in market/host-methods.mjs: refresh it from the protocol`)
   for (const event of Object.keys(EVENT_SCOPES)) assert.ok(events.has(event), `market/host-methods.mjs lists ${event}, which the protocol no longer has`)

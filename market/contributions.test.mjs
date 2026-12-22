@@ -98,6 +98,64 @@ test('a frame view entry is scanned as a page entry is', () => {
   assert.deepEqual(rulesOf(page), ['package/page-directory'])
 })
 
+const tool = (extra = {}) => ({ name: 'find_ticket', title: 'Find a ticket', description: 'Looks a ticket up by its number.', inputSchema: { type: 'object', properties: { id: { type: 'string' } } }, ...extra })
+const hook = (match = { kinds: ['command'], keywords: ['git push'] }) => ({ label: 'Force pushes', match })
+
+test('the contract reads tools, beforeTool, buttons and command icons', () => {
+  const full = read({
+    tools: [tool(), tool({ name: 'list_tickets', readOnly: true })], beforeTool: hook(),
+    commands: [{ id: 'go', title: 'Go', icon: { path: 'M4 10h12' } }], menus: { titlebar: ['go'], composer: ['go'] }
+  })
+  assert.ok(full.manifest, JSON.stringify(full.errors))
+  assert.deepEqual(Object.keys(full.manifest.contributes).sort(), ['beforeTool', 'commands', 'menus', 'tools'])
+  assert.ok(read({ beforeTool: hook({ kinds: ['command', 'edit', 'other'] }) }).manifest, 'without keywords it is asked about all of its kinds')
+})
+
+test('the contract refuses what the app refuses in tools, beforeTool and command icons', () => {
+  refused({ tools: [tool({ name: 'find-ticket' })] }, /needs a name/)
+  refused({ tools: [tool(), tool()] }, /same name twice/)
+  refused({ tools: Array.from({ length: 17 }, (_, i) => tool({ name: `t${i}` })) }, /up to 16/)
+  refused({ tools: [tool({ title: '' })] }, /title/)
+  refused({ tools: [tool({ description: 'x'.repeat(1001) })] }, /description/)
+  refused({ tools: [tool({ readOnly: false })] }, /readOnly/)
+  refused({ tools: [tool({ inputSchema: { type: 'string' } })] }, /type object/)
+  refused({ tools: [tool({ inputSchema: { type: 'object', anyOf: [] } })] }, /top level/)
+  refused({ tools: [tool({ inputSchema: { type: 'object', properties: { 'a b': {} } } })] }, /names its properties/)
+  refused({ tools: [tool({ inputSchema: { type: 'object', description: 'x'.repeat(9000) } })] }, /8 KiB/)
+  let deep = {}
+  for (let i = 0; i < 40; i++) deep = { deep }
+  refused({ tools: [tool({ inputSchema: { type: 'object', deep } })] }, /32 deep/)
+  refused({ beforeTool: [hook()] }, /label and a match/)
+  refused({ beforeTool: hook({ keywords: ['git push'] }) }, /kinds/)
+  refused({ beforeTool: hook({ kinds: ['command', 'command'] }) }, /kinds/)
+  refused({ beforeTool: hook({ kinds: ['read'] }) }, /kinds/)
+  refused({ beforeTool: hook({ kinds: ['command'], keywords: ['a'] }) }, /keywords/)
+  refused({ beforeTool: hook({ kinds: ['command'], pattern: '(a+)+$' }) }, /refused: .*plain text/)
+  refused({ commands: [{ id: 'go', title: 'Go', icon: { path: '<svg/>' } }] }, /icon must be/)
+  refused({ commands: [{ id: 'go', title: 'Go' }], menus: { statusbar: ['go'] } }, /titlebar or composer/)
+})
+
+test('a beforeTool needs both of its scopes, and tools an access list', () => {
+  const scan = (access) => scanPackage(packageOf({}, { contributes: { beforeTool: hook() }, ...access }))
+  assert.deepEqual(rulesOf(scan(grants('conversations:content', 'tools:refuse'))), [])
+  for (const have of [['conversations:content'], ['tools:refuse'], []]) {
+    const report = scan(grants(...have))
+    assert.deepEqual([...new Set(rulesOf(report))], ['hook/scope-missing'], have.join())
+    assert.equal(report.findings.length, 2 - have.length)
+    assert.equal(report.verdict, 'blocked')
+  }
+  assert.deepEqual(rulesOf(scanPackage(packageOf({}, { contributes: { tools: [tool()] }, ...grants() }))), [])
+  assert.deepEqual(rulesOf(scanPackage(packageOf({}, { contributes: { tools: [tool()] }, access: null }))), ['access/backend-without-access'])
+})
+
+test('a release that starts refusing what agents do has widened its access', () => {
+  const version = (number, contributes, ...scopes) => packageOf({}, { version: number, contributes, ...grants(...scopes) })
+  const commands = [{ id: 'go', title: 'Go' }]
+  const report = scanPackage(version('1.1.0', { commands, beforeTool: hook() }, 'conversations:content', 'tools:refuse'), { previous: version('1.0.0', { commands }, 'conversations:content') })
+  assert.equal(report.accessWidened, true)
+  assert.deepEqual(report.previous.accessAdded.antumi, ['tools:refuse'])
+})
+
 // The tables of the app's own tests, read from the main repository so the two cannot drift silently.
 // Without ANTUMI_REPO the copies below still run.
 const repository = process.env.ANTUMI_REPO
