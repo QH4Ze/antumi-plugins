@@ -1,0 +1,25 @@
+{
+  "name": "antumi-plugin-office-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node ../../scripts/build.mjs office-viewer",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "bundleAlias": {
+    "jszip": "./src/word/jszip-parts.ts"
+  },
+  "dependencies": {
+    "@antumi/plugin-sdk": "^0.20.0",
+    "docx-preview": "0.4.1",
+    "fflate": "0.8.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "id": "antumi.office-viewer",
+  "version": "0.1.0",
+  "name": "Word 与 Excel 预览",
+  "description": "在 Antumi 的文件面板里直接查看 Word（docx）和 Excel（xlsx、xlsm、xls）文件。只读，不联网。",
+  "translations": {
+    "en": {
+      "name": "Word and Excel preview",
+      "description": "View Word (docx) and Excel (xlsx, xlsm, xls) files right in Antumi's files panel. Read-only, with no network access."
+    }
+  },
+  "icon": { "file": "icon.svg" },
+  "engines": { "antumi": ">=0.23.4-beta.4 <1.0.0" },
+  "contributes": {
+    "fileViewers": [
+      {
+        "id": "word",
+        "title": "Word 文档",
+        "translations": { "en": { "title": "Word document" } },
+        "extensions": ["docx"],
+        "entry": "word/index.html"
+      },
+      {
+        "id": "sheet",
+        "title": "Excel 表格",
+        "translations": { "en": { "title": "Excel workbook" } },
+        "extensions": ["xlsx", "xlsm", "xls"],
+        "entry": "sheet/index.html"
+      }
+    ]
+  },
+  "access": {
+    "antumi": [],
+    "network": [],
+    "files": [],
+    "processes": []
+  }
+}

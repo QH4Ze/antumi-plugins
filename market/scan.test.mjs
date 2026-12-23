@@ -432,11 +432,12 @@ test('the command line reports the verdict through its exit code and files', asy
 const plugins = new URL('../plugins/', import.meta.url).pathname
 const built = existsSync(plugins) ? readdirSync(plugins).flatMap((slug) => (existsSync(`${plugins}${slug}/dist`) ? readdirSync(`${plugins}${slug}/dist`).filter((n) => n.endsWith('.zip')).map((n) => `${plugins}${slug}/dist/${n}`) : [])) : []
 
+// Only a person can judge the script tag every frame's HTML has.
 test('none of the real built plugins trips a readable-code rule', { skip: built.length ? false : 'run npm run build first' }, () => {
-  assert.equal(built.length, 8)
+  assert.equal(built.length, 9)
   for (const zip of built) {
     const report = scanPackage(new Uint8Array(readFileSync(zip)))
-    const code = report.findings.filter((f) => f.rule.startsWith('code/') || f.rule.startsWith('dynamic/') || f.rule.startsWith('package/'))
+    const code = report.findings.filter((f) => f.rule.startsWith('code/') || f.rule.startsWith('dynamic/') || (f.rule.startsWith('package/') && f.rule !== 'package/markup-script'))
     assert.deepEqual(code, [], zip)
   }
 })

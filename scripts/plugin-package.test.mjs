@@ -64,6 +64,23 @@ test('packages the icon file the manifest names, deterministically, and only tha
   }
 })
 
+test('packages the official file viewer plugin without a backend', async () => {
+  const { directory, pkg, manifest, archive } = await pluginPackage('office-viewer')
+  assert.equal(manifest.entry, undefined)
+  assert.equal(archive, `${pkg.name}-${pkg.version}.zip`)
+  assert.equal((await releasePackage(`office-viewer-v${pkg.version}`)).manifest.id, 'antumi.office-viewer')
+  const files = await packageFiles({ directory, manifest, viewers: await viewerFiles({ directory, pkg, manifest }) })
+  assert.deepEqual(Object.keys(files), [
+    'manifest.json', 'icon.svg',
+    'sheet/index.html', 'sheet/page.css', 'sheet/page.js', 'sheet/worker.js',
+    'word/index.html', 'word/page.css', 'word/page.js'
+  ])
+  const { findings, indexEntry } = scanPackage(zipPackage(files))
+  assert.deepEqual(findings.filter(({ severity }) => severity === 'block'), [])
+  assert.deepEqual(indexEntry.fileExtensions, ['docx', 'xls', 'xlsm', 'xlsx'])
+  assert.equal(indexEntry.code, true)
+})
+
 test('bundles a viewer as readable classic scripts, the same each time', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'plugin-viewer-'))
   await mkdir(path.join(directory, 'src/text'), { recursive: true })
