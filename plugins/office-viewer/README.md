@@ -46,5 +46,5 @@ npm run check --workspace antumi-plugin-office-viewer
 ## 第三方组件
 
 - [docx-preview](https://github.com/VolodymyrBaydalka/docxjs)，Apache-2.0
-- [SheetJS Community Edition](https://sheetjs.com)，Apache-2.0。0.20.3 只发布在 SheetJS 自己的站点，按固定地址和校验值安装
+- [SheetJS Community Edition](https://sheetjs.com)，Apache-2.0。0.20.3 不在 npm 上，它自己的下载站在国内又很慢，所以把官方原包放在 `vendor/`，由锁文件的校验值核对
 - [fflate](https://github.com/101arrowz/fflate)，MIT

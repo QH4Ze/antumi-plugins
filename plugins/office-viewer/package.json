@@ -20,6 +20,6 @@
     "@antumi/plugin-sdk": "^0.20.0",
     "docx-preview": "0.4.1",
     "fflate": "0.8.2",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   }
 }
