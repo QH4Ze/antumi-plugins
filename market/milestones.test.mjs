@@ -4,14 +4,14 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { announcement, dueMilestones, publish } from './milestones.mjs'
-import { POSTER_STEPS, posterHtml, reached } from './poster.mjs'
+import { STEPS, posterHtml, reached } from './poster.mjs'
 
 const plugin = (id, extra = {}) => ({ id, name: 'Demo', author: 'acme', repository: 'acme/plugins', ...extra })
 const statsOf = (counts) => ({ plugins: Object.fromEntries(Object.entries(counts).map(([id, downloads]) => [id, { downloads }])) })
 const index = { plugins: [plugin('acme.a'), plugin('acme.b'), plugin('acme.c'), plugin('antumi.github', { repository: 'flyhero/antumi-plugins' })] }
 
 test('tells of the highest new step only, never the official plugins', () => {
-  const { due, next } = dueMilestones({ index, stats: statsOf({ 'acme.a': 1200, 'acme.b': 99, 'acme.c': 150, 'antumi.github': 20000 }), announced: { 'acme.c': 100 } })
+  const { due, next } = dueMilestones({ index, stats: statsOf({ 'acme.a': 1200, 'acme.b': 49, 'acme.c': 150, 'antumi.github': 20000 }), announced: { 'acme.c': 100 } })
   assert.deepEqual(due.map((item) => [item.plugin.id, item.n]), [['acme.a', 1000]])
   assert.deepEqual(next, { 'acme.c': 100, 'acme.a': 1000 })
 })
@@ -33,8 +33,8 @@ test('a plugin\'s text cannot break out of the poster page', () => {
   const html = posterHtml({ plugin: plugin('acme.a', { name: '</h1><script>alert(1)</script>', icon: { data: 'data:image/png;base64,</script>' } }), n: 100, at: '2026-12-23T00:00:00Z' })
   assert.equal(html.match(/<script>/g).length, 1)
   assert.equal(html.match(/<\/script>/g).length, 1)
-  assert.equal(reached(62, POSTER_STEPS), 50)
-  assert.equal(reached(4, POSTER_STEPS), 0)
+  assert.equal(reached(62, STEPS), 50)
+  assert.equal(reached(4, STEPS), 0)
 })
 
 async function publishWith(comments) {

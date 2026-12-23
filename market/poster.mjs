@@ -5,8 +5,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readIndex } from './index.mjs'
 
-// Those a person may ask for; the daily job announces fewer (milestones.mjs).
-export const POSTER_STEPS = [50, 100, 500, 1000, 5000, 10000, 50000, 100000]
+// Each one notifies the author once (milestones.mjs): at most eight times in a plugin's life.
+export const STEPS = [50, 100, 500, 1000, 5000, 10000, 50000, 100000]
 const CHROME = process.env.CHROME ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome')
 
 export const reached = (downloads, steps) => steps.filter((step) => step <= downloads).at(-1) ?? 0
@@ -67,7 +67,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const plugin = (await readIndex()).plugins.find((entry) => entry.id === id)
   if (!plugin) throw new Error(`No listed plugin ${id}`)
   const downloads = stats.plugins[id]?.downloads ?? 0
-  const n = wanted ? Number(wanted) : reached(downloads, POSTER_STEPS)
+  const n = wanted ? Number(wanted) : reached(downloads, STEPS)
   if (!Number.isInteger(n) || n < 1 || n > downloads) throw new Error(`${id} has ${downloads} downloads: milestone not reached`)
   const file = output ?? `${id}-${n}.png`
   renderPoster({ plugin, n, at: stats.at }, file)

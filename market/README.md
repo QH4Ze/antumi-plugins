@@ -65,9 +65,9 @@ PR 上的 Market scan 工作流按条目里的地址下载 Release 资产，核�
 
 ## 下载里程碑
 
-统计之后，工作流看第三方插件有没有跨过 100、1,000、10,000、100,000 次下载。跨过时画一张海报，在固定的 [Issue #10](https://github.com/flyhero/antumi-plugins/issues/10) 里发一条评论并 @ 作者；同一天的几个插件合成一条，一次跨过几档只说最高的一档，每一档只说一次。官方插件不参与。海报和已通知的记录（`announced.json`）在 `market-milestones` 分支；删掉这个分支等于从头记录，那一次不会通知任何人。
+统计之后，工作流看第三方插件有没有跨过 50、100、500、1,000、5,000、10,000、50,000、100,000 次下载。跨过时画一张海报，在固定的 [Issue #10](https://github.com/flyhero/antumi-plugins/issues/10) 里发一条评论并 @ 作者；同一天的几个插件合成一条，一次跨过几档只说最高的一档，每一档只说一次。官方插件不参与。海报和已通知的记录（`announced.json`）在 `market-milestones` 分支；删掉这个分支等于从头记录，那一次不会通知任何人。
 
-手动出图：运行 `Milestone poster` 工作流，或在本地 `npm ci` 后运行 `node market/poster.mjs <插件 id> [次数] [输出.png]`（需要 Chrome）。不给次数时取已达到的最高一档（另有 50、500、5,000、50,000），没达到的次数不画。
+手动出图：运行 `Milestone poster` 工作流，或在本地 `npm ci` 后运行 `node market/poster.mjs <插件 id> [次数] [输出.png]`（需要 Chrome）。不给次数时取已达到的最高一档，没达到的次数不画。
 
 ## 规则
 

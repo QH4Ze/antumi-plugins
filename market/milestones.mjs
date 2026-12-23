@@ -4,10 +4,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { OFFICIAL_REPOSITORY, readIndex } from './index.mjs'
-import { reached, renderPoster } from './poster.mjs'
+import { STEPS, reached, renderPoster } from './poster.mjs'
 
-// Few on purpose: each one notifies the author, at most four times in a plugin's life.
-export const ANNOUNCED_STEPS = [100, 1000, 10000, 100000]
 const REPOSITORY = OFFICIAL_REPOSITORY
 const BRANCH = 'market-milestones'
 const marker = ({ plugin, n }) => `<!-- milestone ${plugin.id} ${n} -->`
@@ -19,7 +17,7 @@ export function dueMilestones({ index, stats, announced }) {
   const next = { ...announced }
   for (const plugin of index.plugins) {
     if (plugin.repository === OFFICIAL_REPOSITORY) continue
-    const n = reached(stats.plugins[plugin.id]?.downloads ?? 0, ANNOUNCED_STEPS)
+    const n = reached(stats.plugins[plugin.id]?.downloads ?? 0, STEPS)
     if (n <= (announced?.[plugin.id] ?? 0)) continue
     next[plugin.id] = n
     if (announced) due.push({ plugin, n })
