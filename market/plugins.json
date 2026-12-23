@@ -299,6 +299,45 @@
       "icon": {
         "data": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJHaXRlYSI+CiAgPHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1NiIgZmlsbD0iIzYwOTkyNiIvPgogIDxwYXRoIGQ9Ik01MCAxODZoMTU2YzAgMjAtMTYgMzYtMzYgMzZIODZjLTIwIDAtMzYtMTYtMzYtMzZ6IiBmaWxsPSIjZTlmM2RkIi8+CiAgPHBhdGggZD0iTTYyIDk2aDEzMnY1MGMwIDI3LTIyIDQ5LTQ5IDQ5aC0zNGMtMjcgMC00OS0yMi00OS00OVY5NnoiIGZpbGw9IiNmZmZmZmYiLz4KICA8cGF0aCBkPSJNMTk0IDExNGgxOGMxOCAwIDMyIDE0IDMyIDMycy0xNCAzMi0zMiAzMmgtMjJ2LTIwaDIwYzggMCAxNC01IDE0LTEycy02LTEyLTE0LTEyaC0xNnYtMjB6IiBmaWxsPSIjZmZmZmZmIi8+CiAgPHBhdGggZD0iTTk4IDc4Yy0xMy0xMy0xMy0zMCAwLTQzTTEyOCA3OGMtMTMtMTMtMTMtMzAgMC00M00xNTggNzhjLTEzLTEzLTEzLTMwIDAtNDMiIHN0cm9rZT0iI2U5ZjNkZCIgc3Ryb2tlLXdpZHRoPSIxMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTEyOCAxMTJjMTAtMTYgMjgtMTggMzgtMTAtNCAxOC0yMiAyOC0zOCAxMHoiIGZpbGw9IiM2MDk5MjYiLz4KPC9zdmc+Cg=="
       }
+    },
+    {
+      "id": "pixel-office.ai",
+      "name": "AI 办公室",
+      "description": "在办公室里实时查看会话状态，或按团队查看导入的成员名单。",
+      "descriptionEn": "Watch live conversation activity or browse imported team rosters in the office.",
+      "author": "f-e-n-g-0531",
+      "repository": "f-e-n-g-0531/antumi-plugin-pixel-office",
+      "tag": "v0.3.0",
+      "version": "0.3.0",
+      "asset": "antumi-plugin-pixel-office-0.3.0.zip",
+      "sha256": "2d175f7a41d66adfbada401747f19ee83b938ae2b303d87cb4ea7314d1a9edcf",
+      "code": true,
+      "contributes": [
+        "events",
+        "pages"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "agents:read",
+            "why": "读取智能体名称，给办公室员工显示正确的名字"
+          },
+          {
+            "scope": "conversations:read",
+            "why": "读取普通会话的标题和工作状态，显示办公室里的员工"
+          }
+        ],
+        "network": [],
+        "files": [],
+        "processes": []
+      },
+      "scanned": {
+        "at": "2026-12-23",
+        "rules": 13
+      },
+      "icon": {
+        "path": "M4 6h12v8H4zM7 18h6M9 14v4M11 14v4"
+      }
     }
   ],
   "flagged": []
