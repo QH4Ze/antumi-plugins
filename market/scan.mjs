@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PackageError, isSafePath, readArchive } from './plugin-archive.mjs'
 import { analyzeSource, isAntumiPath, readability } from './code-facts.mjs'
 import { parseScripts } from './js-syntax.mjs'
-import { BACKEND_KINDS, BEFORE_TOOL_SCOPES, PROMPT_CONTEXT_SCOPES, accessItems, contributedFiles, contributedFolders, contributionKinds, declaredOrigins, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, readManifest } from './manifest-contract.mjs'
+import { BACKEND_KINDS, BEFORE_TOOL_SCOPES, PROMPT_CONTEXT_SCOPES, accessItems, contributedFiles, contributedFolders, contributionKinds, declaredOrigins, fileExtensions, frameDirectory, framedEntries, hasCode, iconDataUrl, iconFileProblem, iconOf, indexAccess, mcpMains, pageEntries, readManifest, viewerEntries } from './manifest-contract.mjs'
 import { styleFileProblem } from './style-files.mjs'
 import { EVENT_SCOPES, HOST_METHODS } from './host-methods.mjs'
 import { renderMarkdown } from './scan-report.mjs'
@@ -25,7 +26,8 @@ import { renderMarkdown } from './scan-report.mjs'
 // 12: manual daily check-ins for plugin quotas.
 // 13: a skill is a folder with a SKILL.md and a pet a folder, as the app requires; both used to be blocked.
 //     A page's host.call is a call to the plugin's own backend, not a host method.
-export const RULE_SET = 13
+// 14: file viewers. Their frame has no network, so what lies only in their directories gets no host findings.
+export const RULE_SET = 14
 
 export const RULES = {
   'package/path-escape': ['block', 'An entry path is absolute, uses "..", or contains a backslash or NUL'],
@@ -34,9 +36,9 @@ export const RULES = {
   'package/executable-file': ['block', 'An executable or shell script file'],
   'package/entry-missing': ['block', 'The declared entry file is not in the package'],
   'package/mcp-main-not-script': ['block', 'An MCP server script that is not a .js, .mjs or .cjs file, so it would run unscanned'],
-  'package/undeclared-code': ['block', 'JavaScript in a package that declares no entry and no MCP server for it'],
+  'package/undeclared-code': ['block', 'JavaScript in a package that declares no entry, MCP server or file viewer for it'],
   'package/contributed-path-missing': ['block', 'A path the manifest contributes is not in the package'],
-  'package/page-directory': ['block', 'A page or frame view entry that is not an .html file in a subdirectory, or whose directory holds the plugin entry'],
+  'package/page-directory': ['block', 'A page, frame view or file viewer entry that is not an .html file in a subdirectory, or whose directory holds the plugin entry'],
   'package/markup-script': ['review', 'A page or image holds a <script> that this scan does not read'],
   'code/parse-error': ['block', 'JavaScript that does not parse'],
   'code/minified': ['block', 'Minified code: lines far longer than hand-written or bundled source'],
@@ -72,7 +74,7 @@ export const RULES = {
   'hook/scope-missing': ['block', 'A beforeTool needs conversations:content and tools:refuse in access.antumi'],
   'styles/palette-invalid': ['block', 'A palette file the app would refuse: too large, not JSON, the wrong shape, or a value that is not a plain colour'],
   'styles/theme-invalid': ['block', 'A Markdown theme file the app would refuse: too large, not JSON, or the wrong shape'],
-  'access/backend-without-access': ['block', 'Declares events, schedules, commands, mentions, tools, quotas or check-ins but has no access, so Antumi would refuse everything it asks for'],
+  'access/backend-without-access': ['block', 'Declares events, schedules, commands, mentions, tools, quotas, check-ins or file viewers but has no access list'],
   'index/mismatch': ['block', 'The manifest does not match the index entry'],
   'index/previous-mismatch': ['block', 'The previous package is another plugin']
 }
@@ -186,15 +188,19 @@ function analyze(bytes) {
   for (const path of contributedFolders(manifest)) if (![...names].some((name) => name.startsWith(`${path}/`))) add('package/contributed-path-missing', { file: path })
   // Antumi runs an MCP script on Node, and only a .js/.mjs/.cjs file is read by the code rules below.
   for (const main of mcpMains(manifest)) if (!SCRIPT.test(main)) add('package/mcp-main-not-script', { file: main })
-  const frames = framedEntries(manifest).filter((entry) => entry.includes('/')).map((entry) => entry.slice(0, entry.lastIndexOf('/') + 1))
-  const inFrame = (file) => frames.some((directory) => file.startsWith(directory))
+  const within = (directories) => (file) => directories.some((directory) => directory && file.startsWith(directory))
+  const inPage = within(pageEntries(manifest).map(frameDirectory))
+  const inViewer = within(viewerEntries(manifest).map(frameDirectory))
+  const inSkill = within((manifest.contributes.skills ?? []).map((skill) => `${skill.path}/`))
+  // Runs in a viewer's frame and nowhere else: not in a page, nor on Node as an MCP server or a skill's script.
+  const viewerOnly = (file) => inViewer(file) && !inPage(file) && !inSkill(file) && !mcpMains(manifest).includes(file)
   const allowedScripts = new Set([...(manifest.entry ? [manifest.entry.main] : []), ...mcpMains(manifest)])
-  if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name)) add('package/undeclared-code', { file: name })
+  if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name) && !viewerOnly(name)) add('package/undeclared-code', { file: name })
   // The app refuses a frame whose entry is not an HTML file in a directory of its own, since the whole
   // directory is served to the frame and the backend is not the frame's to read.
   for (const page of framedEntries(manifest)) {
-    const directory = page.slice(0, page.lastIndexOf('/') + 1)
-    if (!page.endsWith('.html') || !page.includes('/') || (manifest.entry && manifest.entry.main.startsWith(directory))) add('package/page-directory', { file: page })
+    const directory = frameDirectory(page)
+    if (!page.endsWith('.html') || !directory || manifest.entry?.main.startsWith(directory)) add('package/page-directory', { file: page })
   }
   for (const [kind, key] of [['palette', 'palettes'], ['theme', 'markdownThemes']]) {
     for (const { path } of manifest.contributes[key] ?? []) {
@@ -215,15 +221,19 @@ function analyze(bytes) {
   const origins = declaredOrigins(manifest)
   const facts = { hosts: new Set(), modules: new Set(), env: new Set(), hostMethods: new Set(), events: new Set(manifest.contributes.events ?? []) }
   const granted = (scope) => manifest.hasAccess && (scope === null || manifest.access.antumi.some((grant) => grant.scope === scope))
-  for (const [file, { file: tree, text, errors }] of parsed) {
+  const analyzed = new Map([...parsed].filter(([, { file: tree }]) => tree).map(([file, { file: tree, text }]) => [file, analyzeSource(tree, text)]))
+  // A viewer's frame has no network, so an address there reaches nothing, unless other code loads the file into Node.
+  const nodeLoadsViewer = [...analyzed].some(([file, code]) => !viewerOnly(file) && code.modules.some((m) => /^\.{1,2}\//.test(m.module) && inViewer(path.posix.join(path.posix.dirname(file), m.module))))
+  const offline = (file) => viewerOnly(file) && !nodeLoadsViewer
+  for (const [file, { text, errors }] of parsed) {
     const first = errors[0]
     if (first) add('code/parse-error', { file, line: lineAt(text, first.pos), excerpt: first.text })
     const shape = readability(text)
     const t = THRESHOLDS
     if ((shape.bytes >= t.minifiedMinBytes && shape.averageLine > t.minifiedAverageLine) || shape.longLineShare > t.minifiedLongLineShare) add('code/minified', { file, excerpt: `average line ${shape.averageLine} chars, longest ${shape.longest}` })
     if (shape.mangledNames >= t.mangledNames || shape.escapeShare > t.escapedAsciiShare || shape.symbolOnlyShare > t.symbolOnlyShare) add('code/obfuscated', { file, excerpt: `${shape.mangledNames} _0x names, ${(shape.escapeShare * 100).toFixed(1)}% escaped ASCII` })
-    if (!tree) continue
-    const code = analyzeSource(tree, text)
+    const code = analyzed.get(file)
+    if (!code) continue
     const backendEntry = file === manifest.entry?.main && !mcpMains(manifest).includes(file)
     if (code.longestBlob >= t.blobLength) add('code/encoded-blob', { file, excerpt: `${code.longStrings} base64-like string(s), longest ${code.longestBlob} chars` })
     for (const d of code.dynamic) add(d.rule, { file, ...d })
@@ -246,10 +256,10 @@ function analyze(bytes) {
       }
     }
     for (const p of code.antumiPaths) add('files/antumi-data', { file, ...p })
-    for (const u of code.urls) network(add, facts, origins, u, { file, line: u.line, excerpt: u.excerpt })
+    if (!offline(file)) for (const u of code.urls) network(add, facts, origins, u, { file, line: u.line, excerpt: u.excerpt })
     // In a page, host is the page's bridge (connect()): its calls reach the plugin's own backend and
     // never Antumi's host, which checks scopes at run time whatever file a call comes from.
-    if (!inFrame(file)) for (const h of code.hostCalls) {
+    if (!inPage(file) && !inViewer(file)) for (const h of code.hostCalls) {
       const where = { file, line: h.line }
       if (h.method === null) add('host/dynamic-method', { ...where, excerpt: h.excerpt, detail: 'dynamic' })
       else if (!Object.hasOwn(HOST_METHODS, h.method)) { if (h.via === 'host') add('host/unknown-method', { ...where, excerpt: h.excerpt, detail: h.method }) }
@@ -270,7 +280,7 @@ function analyze(bytes) {
   if (manifest.contributes.beforeTool) {
     for (const scope of BEFORE_TOOL_SCOPES) if (!granted(scope)) add('hook/scope-missing', { file: 'manifest.json', excerpt: `beforeTool needs ${scope}`, detail: scope })
   }
-  const backend = BACKEND_KINDS.filter((kind) => manifest.contributes[kind]?.length)
+  const backend = [...BACKEND_KINDS, 'fileViewers'].filter((kind) => manifest.contributes[kind]?.length)
   if (backend.length && !manifest.hasAccess) add('access/backend-without-access', { file: 'manifest.json', excerpt: `declares ${backend.join(', ')}`, detail: backend.join(',') })
   for (const server of manifest.contributes.mcpServers ?? []) {
     if (!server.url) continue
@@ -323,8 +333,8 @@ function lineAt(text, pos) {
 const sorted = (set) => [...set].sort()
 
 function compareWithIndex({ manifest, icon }, entry, add) {
-  const wanted = { id: entry.id, version: entry.version, icon: iconOf(entry.icon) ?? null, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
-  const actual = { id: manifest.id, version: manifest.version, icon: icon ?? null, code: hasCode(manifest), contributes: contributionKinds(manifest), access: indexAccess(manifest) }
+  const wanted = { id: entry.id, version: entry.version, icon: iconOf(entry.icon) ?? null, code: !!entry.code, contributes: [...(entry.contributes ?? [])].sort(), fileExtensions: entry.fileExtensions, access: indexAccess({ access: { antumi: entry.access?.antumi ?? [], network: entry.access?.network ?? [], files: entry.access?.files ?? [], processes: entry.access?.processes ?? [], networkFromSettings: entry.access?.networkFromSettings === true } }) }
+  const actual = { id: manifest.id, version: manifest.version, icon: icon ?? null, code: hasCode(manifest), contributes: contributionKinds(manifest), fileExtensions: fileExtensions(manifest), access: indexAccess(manifest) }
   for (const key of Object.keys(wanted)) {
     if (JSON.stringify(wanted[key]) !== JSON.stringify(actual[key])) add('index/mismatch', { file: 'manifest.json', excerpt: `${key}: manifest ${JSON.stringify(actual[key])}, index ${JSON.stringify(wanted[key])}`, detail: key })
   }
@@ -358,8 +368,8 @@ export function scanPackage(bytes, { previous, indexEntry } = {}) {
     summary: { block: blocking.length, review: review.length, knownReview: findings.filter((f) => f.severity === 'review' && f.known).length },
     package: { id: current.manifest.id, version: current.manifest.version, name: current.manifest.name ?? null, code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), files: current.archive.entries.filter((e) => !e.directory).length, bytes: bytes.length, sha256: current.sha256 },
     // The part of an index entry that comes from the package itself.
-    // icon: undefined where the manifest has none, so a release that drops it drops it from the entry.
-    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), access: indexAccess(current.manifest), icon: current.icon },
+    // icon and fileExtensions: undefined where the manifest has none, so a release that drops one drops it from the entry.
+    indexEntry: { code: hasCode(current.manifest), contributes: contributionKinds(current.manifest), fileExtensions: fileExtensions(current.manifest), access: indexAccess(current.manifest), icon: current.icon },
     access: accessItems(current.manifest),
     detected: { hosts: sorted(current.facts.hosts), modules: sorted(current.facts.modules), env: sorted(current.facts.env), hostMethods: sorted(current.facts.hostMethods), events: sorted(current.facts.events) },
     previous: comparison ?? null,
@@ -396,7 +406,8 @@ function compare(before, after) {
     newEvents: diff(after.facts.events, before.facts.events),
     filesAdded: diff(files(after), files(before)),
     filesRemoved: diff(files(before), files(after)),
-    accessWidened: Object.values(widening).some(Boolean) || newModules.some(capability)
+    // A viewer is code that the access list has no line for.
+    accessWidened: Object.values(widening).some(Boolean) || (hasCode(after.manifest) && !hasCode(before.manifest)) || newModules.some(capability)
   }
 }
 
