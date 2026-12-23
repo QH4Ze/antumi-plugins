@@ -71,3 +71,49 @@ jobs:
           git add stats.json
           git commit -m 'chore(market): update download counts'
           git push --force origin market-stats
+  # Tells an author, on one locked issue, when their plugin passes a download milestone.
+  milestones:
+    needs: stats
+    if: ${{ !cancelled() && needs.stats.result == 'success' }}
+    permissions:
+      contents: write
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MILESTONE_ISSUE: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # What was announced, and the posters, live on a branch of their own. Only a branch known to be
+      # missing starts afresh: any other failure stops here, or the record would be lost.
+      - name: Open the record
+        run: |
+          git config user.name 'antumi-market'
+          git config user.email 'antumi-market@users.noreply.github.com'
+          git fetch --depth 1 origin market-stats
+          git show FETCH_HEAD:stats.json > "$RUNNER_TEMP/stats.json"
+          code=0
+          git ls-remote --exit-code --heads origin market-milestones || code=$?
+          if [ "$code" = 0 ]; then
+            git fetch --depth 1 origin market-milestones
+            git worktree add --detach "$RUNNER_TEMP/milestones" FETCH_HEAD
+          elif [ "$code" = 2 ]; then
+            git worktree add --orphan -b market-milestones "$RUNNER_TEMP/milestones"
+          else
+            exit "$code"
+          fi
+      - id: plan
+        run: node market/milestones.mjs plan "$RUNNER_TEMP/stats.json" "$RUNNER_TEMP/milestones"
+      - name: Install Chinese fonts
+        if: steps.plan.outputs.due != '0'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+      - name: Announce and record
+        run: node market/milestones.mjs publish "$RUNNER_TEMP/stats.json" "$RUNNER_TEMP/milestones"
