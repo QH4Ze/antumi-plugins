@@ -31,8 +31,8 @@ export function newestRelease(entry, releases) {
   return best
 }
 
-async function listReleases(entry, { fetchImpl, token }) {
-  const response = await fetchImpl(`https://api.github.com/repos/${entry.repository}/releases?per_page=100`, {
+export async function listReleases(entry, { fetchImpl, token, page = 1 }) {
+  const response = await fetchImpl(`https://api.github.com/repos/${entry.repository}/releases?per_page=100&page=${page}`, {
     headers: { accept: 'application/vnd.github+json', 'user-agent': 'antumi-market', 'x-github-api-version': '2022-11-28', ...(token ? { authorization: `Bearer ${token}` } : {}) }
   })
   if (!response.ok) throw new DownloadError(`Release list for ${entry.repository} failed with status ${response.status}`)

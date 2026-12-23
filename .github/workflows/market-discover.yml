@@ -39,3 +39,35 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  # Download counts and release dates for the market's cards. They go to a branch of their own, kept at
+  # one commit, so main gets no daily commit and the scanned index stays as it was reviewed.
+  stats:
+    needs: discover
+    # One plugin's failed discovery must not stop everyone's numbers.
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Collect
+        run: node market/stats.mjs "$RUNNER_TEMP/stats.json"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Publish
+        run: |
+          git config user.name 'antumi-market'
+          git config user.email 'antumi-market@users.noreply.github.com'
+          git switch --orphan market-stats
+          cp "$RUNNER_TEMP/stats.json" stats.json
+          git add stats.json
+          git commit -m 'chore(market): update download counts'
+          git push --force origin market-stats
