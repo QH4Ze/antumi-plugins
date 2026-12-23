@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { strToU8, unzipSync } from 'fflate'
-import { droppedFields, packageFiles, pluginPackage, releasePackage, zipPackage } from './plugin-package.mjs'
+import { droppedFields, packageFiles, pluginPackage, releasePackage, viewerFiles, zipPackage } from './plugin-package.mjs'
 import { baseManifest } from '../market/fixture-packages.mjs'
 import { scanPackage } from '../market/scan.mjs'
 
@@ -62,4 +62,24 @@ test('packages the icon file the manifest names, deterministically, and only tha
   for (const file of ['../logo.svg', '/etc/logo.svg', 'assets\\logo.svg', 'logo.txt']) {
     await assert.rejects(packageFiles({ directory, manifest: { ...baseManifest(), icon: { file } }, main }), /must be an \.svg or \.png path inside the plugin/, file)
   }
+})
+
+test('bundles a viewer as readable classic scripts, the same each time', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'plugin-viewer-'))
+  await mkdir(path.join(directory, 'src/text'), { recursive: true })
+  await writeFile(path.join(directory, 'src/shared.ts'), "export const greeting: string = '你好'\n")
+  await writeFile(path.join(directory, 'src/text/index.html'), '<script src="page.js"></script>')
+  await writeFile(path.join(directory, 'src/text/page.ts'), "import { greeting } from '../shared'\nimport { name } from 'renamed'\ndocument.title = greeting + name\n")
+  await writeFile(path.join(directory, 'src/text/name.ts'), "export const name = 'aliased'\n")
+  await writeFile(path.join(directory, 'src/text/name.test.ts'), 'throw new Error()\n')
+  const viewer = (entry) => ({ directory, pkg: { bundleAlias: { renamed: './src/text/name.ts' } }, manifest: { contributes: { fileViewers: [{ id: 'text', title: 'Text', extensions: ['abc'], entry }] } } })
+  const files = await viewerFiles(viewer('text/index.html'))
+  assert.deepEqual(Object.keys(files), ['text/index.html', 'text/page.js'])
+  const script = new TextDecoder().decode(files['text/page.js'])
+  assert.match(script, /^(?:"use strict";\n)?\(\(\) => \{\n/)
+  assert.match(script, /aliased/)
+  assert.doesNotMatch(script, new RegExp(directory))
+  assert.deepEqual(await viewerFiles(viewer('text/index.html')), files)
+  await assert.rejects(viewerFiles(viewer('index.html')), /directory of its own/)
+  assert.deepEqual(await viewerFiles({ directory, pkg: {}, manifest: baseManifest() }), {})
 })
