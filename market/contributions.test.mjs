@@ -318,3 +318,11 @@ test('prompt patterns match the app test table in the main repository', { skip: 
   for (const [pattern] of accepted) assert.equal(promptPatternProblem(pattern), null, `the app accepts ${pattern}`)
   for (const [pattern, named] of refusedAll) assert.ok((promptPatternProblem(pattern) ?? '').includes(named), `the app refuses ${pattern} naming "${named}", this port says ${promptPatternProblem(pattern)}`)
 })
+
+test('a file viewer may not name what gets past its policy', () => {
+  for (const script of ['new RTCPeerConnection()', "self['webkitRTCPeerConnection']", "link.rel = 'preconnect'", "link.rel = 'dns-prefetch'"]) {
+    assert.ok(rulesOf(scanPackage(viewerPackage({ 'word/extra.js': script }))).includes('viewer/network'), script)
+  }
+  assert.ok(rulesOf(scanPackage(viewerPackage({ 'word/index.html': '<link rel="preconnect" href="https://a.example">' }))).includes('viewer/network'))
+  assert.ok(!rulesOf(scanPackage(viewerPackage())).includes('viewer/network'))
+})

@@ -26,7 +26,8 @@ import { renderMarkdown } from './scan-report.mjs'
 // 12: manual daily check-ins for plugin quotas.
 // 13: a skill is a folder with a SKILL.md and a pet a folder, as the app requires; both used to be blocked.
 //     A page's host.call is a call to the plugin's own backend, not a host method.
-// 14: file viewers. Their frame has no network, so what lies only in their directories gets no host findings.
+// 14: file viewers. Their frame has no network, so what lies only in their directories gets no host findings,
+//     and the ways past that policy (viewer/network) are refused.
 export const RULE_SET = 14
 
 export const RULES = {
@@ -39,6 +40,7 @@ export const RULES = {
   'package/undeclared-code': ['block', 'JavaScript in a package that declares no entry, MCP server or file viewer for it'],
   'package/contributed-path-missing': ['block', 'A path the manifest contributes is not in the package'],
   'package/page-directory': ['block', 'A page, frame view or file viewer entry that is not an .html file in a subdirectory, or whose directory holds the plugin entry'],
+  'viewer/network': ['block', 'A file viewer names WebRTC or a preconnect, which reach the network past its frame\'s policy'],
   'package/markup-script': ['review', 'A page or image holds a <script> that this scan does not read'],
   'code/parse-error': ['block', 'JavaScript that does not parse'],
   'code/minified': ['block', 'Minified code: lines far longer than hand-written or bundled source'],
@@ -80,6 +82,8 @@ export const RULES = {
 }
 
 const SCRIPT = /\.(?:mjs|cjs|js)$/i
+// What a frame's policy does not stop: WebRTC, and a connection opened ahead to a host whose name can carry data.
+const PAST_POLICY = /RTCPeerConnection|\bpreconnect\b|\bdns-prefetch\b/i
 const NATIVE_EXT = /\.(?:node|dll|so|dylib|exe|wasm)$/i
 const EXECUTABLE_EXT = /\.(?:sh|bash|zsh|bat|cmd|ps1|command|com|msi|scr)$/i
 const MARKUP = /\.(?:html?|svg)$/i
@@ -194,6 +198,11 @@ function analyze(bytes) {
   const inSkill = within((manifest.contributes.skills ?? []).map((skill) => `${skill.path}/`))
   // Runs in a viewer's frame and nowhere else: not in a page, nor on Node as an MCP server or a skill's script.
   const viewerOnly = (file) => inViewer(file) && !inPage(file) && !inSkill(file) && !mcpMains(manifest).includes(file)
+  for (const name of names) {
+    if (!inViewer(name) || !(SCRIPT.test(name) || /\.html?$/i.test(name))) continue
+    const found = PAST_POLICY.exec(new TextDecoder().decode(contents.get(name)))
+    if (found) add('viewer/network', { file: name, excerpt: found[0], detail: found[0] })
+  }
   const allowedScripts = new Set([...(manifest.entry ? [manifest.entry.main] : []), ...mcpMains(manifest)])
   if (!manifest.entry) for (const name of names) if (SCRIPT.test(name) && !allowedScripts.has(name) && !viewerOnly(name)) add('package/undeclared-code', { file: name })
   // The app refuses a frame whose entry is not an HTML file in a directory of its own, since the whole
