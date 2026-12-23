@@ -18,7 +18,7 @@ export const BEFORE_TOOL_SCOPES = ['conversations:content', 'tools:refuse']
 const BEFORE_TOOL_KINDS = ['command', 'edit', 'other']
 // Lists the app caps below the generic 64.
 const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16, quotas: 4, checkins: 4 }
-const VIEW_SLOTS = ['panel', 'overview']
+const VIEW_SLOTS = ['panel', 'overview', 'effort']
 const VIEW_RENDERS = ['declarative', 'frame']
 const ID32 = /^[a-z][a-z0-9-]{0,31}$/
 const SETTING_TYPES = ['text', 'url', 'textarea', 'select', 'boolean', 'secret']
@@ -247,7 +247,8 @@ export function readManifest(bytes) {
         }
         else if (kind === 'views') {
           const frame = item.render === 'frame'
-          if (typeof item.id !== 'string' || !ID32.test(item.id) || !VIEW_SLOTS.includes(item.slot) || !isLabel(item.title) || !isTranslated(item.translations, 'title') || !VIEW_RENDERS.includes(item.render)) fail(`${at} needs an id, a slot (panel or overview), a title and a render (declarative or frame)`)
+          if (typeof item.id !== 'string' || !ID32.test(item.id) || !VIEW_SLOTS.includes(item.slot) || !isLabel(item.title) || !isTranslated(item.translations, 'title') || !VIEW_RENDERS.includes(item.render)) fail(`${at} needs an id, a slot (panel, overview or effort), a title and a render (declarative or frame)`)
+          else if (item.slot === 'effort' && !frame) fail(`${at} needs a frame for an effort track`)
           else if (frame !== (item.entry !== undefined) || (frame && !isText(item.entry, 240))) fail(`${at} needs an entry exactly when its render is frame`)
         }
         else if (kind === 'mentions') { if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.label) || !isTranslated(item.translations, 'label')) fail(`${at} needs an id and a label`) }

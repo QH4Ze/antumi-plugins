@@ -85,6 +85,16 @@ test('palette and theme shapes match the app (the cases of plugin-styles.test.ts
   assert.notEqual(themeFileProblem({ format: 'antumi-markdown-theme', version: 1, name: '' }), null)
 })
 
+test('an effort track is frame-only and its files get the same checks as other frames', () => {
+  const track = { id: 'track', slot: 'effort', title: 'Effort', render: 'frame', entry: 'track/index.html' }
+  refused({ views: [{ ...track, render: 'declarative', entry: undefined }] }, /needs a frame/)
+  refused({ views: [{ ...track, entry: undefined }] }, /entry exactly when/)
+  const scan = (files) => rulesOf(scanPackage(packageOf(files, { contributes: { views: [track] } })))
+  assert.deepEqual(scan({ [track.entry]: '<canvas></canvas>' }), [])
+  assert.deepEqual(scan({}), ['package/contributed-path-missing'])
+  assert.deepEqual(scan({ [track.entry]: '<script>run()</script>' }), ['package/markup-script'])
+})
+
 test('a frame view entry is scanned as a page entry is', () => {
   const frame = (entry, files = {}, extra = {}) => scanPackage(packageOf({ [entry]: '<p>hi</p>', ...files }, { contributes: { views: [{ id: 'home', slot: 'overview', title: 'Home', render: 'frame', entry }] }, ...extra }))
   assert.deepEqual(rulesOf(frame('ui/index.html')), [])
