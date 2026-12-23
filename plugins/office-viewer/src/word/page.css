@@ -1,0 +1,33 @@
+@import "../file-page.css";
+
+#stage { overflow: auto; }
+#pages { --docx-majorHAnsi-font: sans-serif; --docx-minorHAnsi-font: sans-serif; width: max-content; min-width: 100%; padding: 16px 16px 64px; }
+
+/* The document keeps its own colours: paper is white in the dark theme too. */
+section.docx {
+  margin: 0 auto 16px;
+  background: #ffffff;
+  color-scheme: light;
+  font-family: serif;
+  box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 8%), transparent), 0 2px 8px rgb(0 0 0 / 8%);
+}
+section.docx a:hover { text-decoration: underline; }
+
+#zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px light-dark(rgb(0 0 0 / 16%), transparent);
+}
+#stage.covered ~ #zoom { visibility: hidden; }
+#zoom button { display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0; border-radius: var(--radius-sm); color: var(--text-muted); }
+#zoom button:hover { background: var(--fill-2); color: var(--text); }
+#zoom button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
+#zoom-reset { width: 48px; font-size: 12px; font-variant-numeric: tabular-nums; }
+#zoom svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

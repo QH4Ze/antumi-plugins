@@ -69,6 +69,14 @@ test('an icon is optional and only the manifest\'s path form', () => {
   assert.match(problems(index([entry({ icon: { path: 'M4 10', fill: 'yes' } })])), /icon must be/)
 })
 
+test('file extensions go with file viewers, sorted and distinct', () => {
+  const viewer = (fileExtensions) => problems(index([entry({ contributes: ['fileViewers'], fileExtensions })]))
+  assert.equal(viewer(['docx', 'xls', 'xlsx']), '')
+  assert.match(viewer(undefined), /goes with contributes fileViewers/)
+  assert.match(problems(index([entry({ fileExtensions: ['docx'] })])), /goes with contributes fileViewers/)
+  for (const bad of [[], 'docx', ['xlsx', 'docx'], ['docx', 'docx'], ['.docx'], ['DOCX'], null]) assert.match(viewer(bad), /fileExtensions must be/, JSON.stringify(bad))
+})
+
 test('a shipped icon file is listed as a checked data URL', () => {
   const data = (type, bytes) => ({ data: `data:${type};base64,${Buffer.from(bytes).toString('base64')}` })
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg>'

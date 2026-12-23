@@ -7,7 +7,7 @@ import { isSafePath } from './plugin-archive.mjs'
 import { promptPatternProblem } from './prompt-pattern.mjs'
 
 export const SCOPES = ['tasks:read', 'tasks:write', 'tasks:edit', 'conversations:read', 'conversations:content', 'conversations:send', 'conversations:manage', 'tools:refuse', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify']
-export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'quotas', 'checkins', 'markdownThemes', 'palettes']
+export const KINDS = ['sources', 'pages', 'skills', 'chatCommands', 'mcpServers', 'pets', 'settings', 'events', 'schedules', 'commands', 'menus', 'views', 'mentions', 'promptContext', 'beforeTool', 'tools', 'quotas', 'checkins', 'fileViewers', 'markdownThemes', 'palettes']
 // Declarations whose code runs in the plugin's backend when they fire (rule set 2).
 // promptContext and beforeTool have scope rules of their own.
 export const BACKEND_KINDS = ['events', 'schedules', 'commands', 'mentions', 'tools', 'quotas', 'checkins']
@@ -17,14 +17,17 @@ export const PROMPT_CONTEXT_SCOPES = ['conversations:content', 'conversations:se
 export const BEFORE_TOOL_SCOPES = ['conversations:content', 'tools:refuse']
 const BEFORE_TOOL_KINDS = ['command', 'edit', 'other']
 // Lists the app caps below the generic 64.
-const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16, quotas: 4, checkins: 4 }
+const LIST_LIMITS = { views: 8, mentions: 4, markdownThemes: 8, palettes: 8, tools: 16, quotas: 4, checkins: 4, fileViewers: 8 }
 const VIEW_SLOTS = ['panel', 'overview']
 const VIEW_RENDERS = ['declarative', 'frame']
 const ID32 = /^[a-z][a-z0-9-]{0,31}$/
+// What a file viewer opens: lowercase, without the dot (PluginFileViewer in the protocol).
+const EXTENSION = /^[a-z0-9][a-z0-9_+-]{0,15}$/
 const SETTING_TYPES = ['text', 'url', 'textarea', 'select', 'boolean', 'secret']
 const MENU_PLACES = ['task', 'conversation', 'message', 'file', 'titlebar', 'composer']
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+export const isExtensionList = (value) => Array.isArray(value) && value.length >= 1 && value.every((item) => typeof item === 'string' && EXTENSION.test(item)) && new Set(value).size === value.length
 const isCommandId = (value) => typeof value === 'string' && /^[a-z][a-zA-Z0-9.-]{0,63}$/.test(value)
 const isLabel = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 64
 // translations: { en: { <key>? } } as the app reads it.
@@ -250,6 +253,11 @@ export function readManifest(bytes) {
           if (typeof item.id !== 'string' || !ID32.test(item.id) || !VIEW_SLOTS.includes(item.slot) || !isLabel(item.title) || !isTranslated(item.translations, 'title') || !VIEW_RENDERS.includes(item.render)) fail(`${at} needs an id, a slot (panel or overview), a title and a render (declarative or frame)`)
           else if (frame !== (item.entry !== undefined) || (frame && !isText(item.entry, 240))) fail(`${at} needs an entry exactly when its render is frame`)
         }
+        else if (kind === 'fileViewers') {
+          if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.title) || !isTranslated(item.translations, 'title')) fail(`${at} needs an id and a title`)
+          if (!isExtensionList(item.extensions) || item.extensions.length > 32) fail(`${at}.extensions must be 1 to 32 distinct lowercase extensions without the dot`)
+          if (!isText(item.entry, 240)) fail(`${at}.entry is required`)
+        }
         else if (kind === 'mentions') { if (typeof item.id !== 'string' || !ID32.test(item.id) || !isLabel(item.label) || !isTranslated(item.translations, 'label')) fail(`${at} needs an id and a label`) }
         else if (kind === 'markdownThemes' || kind === 'palettes') { if (!isText(item.path, 240) || !item.path.endsWith('.json')) fail(`${at}.path must be a .json file`) }
         else if (kind === 'commands') {
@@ -276,7 +284,7 @@ export function readManifest(bytes) {
           else if (item.url !== undefined && !(typeof item.url === 'string' && item.url.startsWith('https://') && URL.canParse(item.url))) fail(`${at}.url must be https`)
         }
       })
-      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', mentions: 'id', tools: 'name', quotas: 'id', checkins: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
+      const identity = { settings: 'key', schedules: 'id', commands: 'id', views: 'id', fileViewers: 'id', mentions: 'id', tools: 'name', quotas: 'id', checkins: 'id', markdownThemes: 'path', palettes: 'path' }[kind]
       const names = kind === 'events' ? list : identity ? list.map((item) => item?.[identity]) : []
       if (new Set(names).size !== names.length) fail(`contributes.${kind} lists the same ${identity ?? 'event'} twice`)
       if (list.length) contributes[kind] = list
@@ -289,9 +297,11 @@ export function readManifest(bytes) {
       if (new Set(targets).size !== targets.length) fail('contributes.checkins targets the same quota twice')
       for (const id of targets) if (!quotas.has(id)) fail(`contributes.checkins targets undeclared quota ${id}`)
     }
-    // A view and a page share one namespace of ids.
-    const pageIds = new Set((contributes.pages ?? []).map((item) => item.id))
-    for (const view of contributes.views ?? []) if (pageIds.has(view.id)) fail(`view ${view.id} has the id of a page`)
+    // Pages, views and file viewers share one namespace of ids.
+    const pageIds = new Set((contributes.pages ?? []).map((item) => item?.id))
+    const viewIds = new Set((contributes.views ?? []).map((item) => item?.id))
+    for (const id of viewIds) if (pageIds.has(id)) fail(`view ${id} has the id of a page`)
+    for (const viewer of contributes.fileViewers ?? []) if (pageIds.has(viewer?.id) || viewIds.has(viewer?.id)) fail(`file viewer ${viewer?.id} has the id of a page or view`)
     // A slash command and a menu can only run a command the plugin declares.
     const commandIds = new Set((contributes.commands ?? []).map((item) => item.id))
     for (const item of contributes.chatCommands ?? []) if (item.run !== undefined && !item.prompt && !commandIds.has(item.run)) fail(`slash command ${item.name} runs undeclared command ${item.run}`)
@@ -351,13 +361,28 @@ export function contributedFiles(manifest) {
 // Folders it must hold: a pet is one, whatever files are in it.
 export const contributedFolders = (manifest) => (manifest.contributes.pets ?? []).map((i) => i.path)
 
-// The HTML a frame is served from: a page's entry, or a frame view's.
-export const framedEntries = (manifest) => [...(manifest.contributes.pages ?? []).map((i) => i.entry), ...(manifest.contributes.views ?? []).filter((i) => i.entry).map((i) => i.entry)]
+// The HTML of a page or a frame view, whose frame may load images from the network.
+export const pageEntries = (manifest) => [...(manifest.contributes.pages ?? []).map((i) => i.entry), ...(manifest.contributes.views ?? []).filter((i) => i.entry).map((i) => i.entry)]
+
+// The HTML of a file viewer, whose frame has no network at all.
+export const viewerEntries = (manifest) => (manifest.contributes.fileViewers ?? []).map((i) => i.entry)
+
+// Every HTML a frame is served from.
+export const framedEntries = (manifest) => [...pageEntries(manifest), ...viewerEntries(manifest)]
+
+// What a frame is served: its entry's whole directory, or null for an entry at the package's root.
+export const frameDirectory = (entry) => (entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : null)
+
+// The extensions a plugin's viewers open, as the index lists them; undefined without viewers.
+export function fileExtensions(manifest) {
+  const viewers = manifest.contributes.fileViewers
+  return viewers && [...new Set(viewers.flatMap((i) => i.extensions))].sort()
+}
 
 export const mcpMains = (manifest) => (manifest.contributes.mcpServers ?? []).filter((i) => i.main).map((i) => i.main)
 
-// The index's `code`, as the app defines it: a backend, or a script an agent runs (an MCP server's main).
-export const hasCode = (manifest) => Boolean(manifest.entry) || mcpMains(manifest).length > 0
+// The index's `code`, as the app defines it: a backend, a script an agent runs (an MCP server's main), or a file viewer.
+export const hasCode = (manifest) => Boolean(manifest.entry) || mcpMains(manifest).length > 0 || viewerEntries(manifest).length > 0
 
 // Origins the manifest as a whole lets the plugin talk to.
 export function declaredOrigins(manifest) {

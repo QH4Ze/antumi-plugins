@@ -202,6 +202,68 @@ test('all engine alternatives exclude hosts that silently discard check-ins', ()
   }
 })
 
+const word = (extra = {}) => ({ id: 'word', title: 'Word', translations: { en: { title: 'Word' } }, extensions: ['docx'], entry: 'word/index.html', ...extra })
+const viewers = { 'word/index.html': '<p>hi</p>', 'word/word.js': 'export const url = "http://schemas.acme.dev/x"\nawait fetch("https://api.acme.dev/up")\n' }
+const viewerPackage = (files = {}, manifest = {}) => packageOf({ ...viewers, ...files }, { contributes: { fileViewers: [word()] }, entry: null, ...grants(), ...manifest })
+
+test('the contract reads file viewers and refuses what the app refuses', () => {
+  assert.deepEqual(Object.keys(read({ fileViewers: [word(), word({ id: 'sheet', extensions: ['xlsx', 'c++', 'x_1-a'] })] }).manifest.contributes), ['fileViewers'])
+  for (const id of ['Word', '', 7]) refused({ fileViewers: [word({ id })] }, /needs an id and a title/)
+  for (const title of ['', 'x'.repeat(65), undefined]) refused({ fileViewers: [word({ title })] }, /needs an id and a title/)
+  for (const extensions of [undefined, [], ['.docx'], ['DOCX'], ['docx', 'docx'], ['a'.repeat(17)], [1], Array.from({ length: 33 }, (_, i) => `x${i}`)]) refused({ fileViewers: [word({ extensions })] }, /extensions must be 1 to 32/)
+  refused({ fileViewers: [word({ entry: undefined })] }, /entry is required/)
+  refused({ fileViewers: [word(), word()] }, /same id twice/)
+  refused({ fileViewers: [null] }, /must be an object/)
+  refused({ fileViewers: Array.from({ length: 9 }, (_, i) => word({ id: `v${i}` })) }, /up to 8/)
+  refused({ fileViewers: [word()], pages: [{ id: 'word', entry: 'ui/index.html' }] }, /id of a page or view/)
+  refused({ fileViewers: [word()], views: [{ id: 'word', slot: 'panel', title: 'W', render: 'declarative' }] }, /id of a page or view/)
+})
+
+test('viewers alone need no backend, count as code and list their extensions', () => {
+  const sheet = word({ id: 'sheet', extensions: ['xlsx', 'docx', 'xls'], entry: 'sheet/index.html' })
+  const report = scanPackage(viewerPackage({ 'sheet/index.html': '<p/>' }, { contributes: { fileViewers: [word(), sheet] } }))
+  assert.equal(report.verdict, 'clean', JSON.stringify(report.findings))
+  assert.equal(report.indexEntry.code, true)
+  assert.deepEqual(report.indexEntry.contributes, ['fileViewers'])
+  assert.deepEqual(report.indexEntry.fileExtensions, ['docx', 'xls', 'xlsx'])
+  assert.equal(scanPackage(packageOf()).indexEntry.fileExtensions, undefined)
+  // JavaScript outside the viewers' directories still belongs to nothing the manifest declares.
+  assert.deepEqual(rulesOf(scanPackage(viewerPackage({ 'other/a.js': 'export const a = 1' }))), ['package/undeclared-code'])
+  assert.deepEqual(rulesOf(scanPackage(viewerPackage({ 'word/skill/SKILL.md': '# x', 'word/skill/a.js': 'export const a = 1' }, { contributes: { fileViewers: [word()], skills: [{ path: 'word/skill' }] } }))), ['package/undeclared-code'])
+  assert.deepEqual(rulesOf(scanPackage(viewerPackage({}, { access: null }))), ['access/backend-without-access'])
+})
+
+test('a viewer entry is held to the rules of a page entry', () => {
+  assert.deepEqual(rulesOf(scanPackage(viewerPackage({ 'word/index.html': null }))), ['package/contributed-path-missing'])
+  assert.deepEqual(rulesOf(scanPackage(viewerPackage({ 'word/index.html': '<script src="word.js"></script>' }))), ['package/markup-script'])
+  assert.deepEqual(rulesOf(scanPackage(packageOf({ 'index.html': '<p/>' }, { contributes: { fileViewers: [word({ entry: 'index.html' })] }, entry: null, ...grants() }))), ['package/page-directory'])
+  assert.deepEqual(rulesOf(scanPackage(viewerPackage({ 'word/main.mjs': 'export const a = 1' }, { entry: { runtime: 'node', main: 'word/main.mjs' } }))), ['package/page-directory'])
+})
+
+test('only host findings are left out, and only for what runs in a viewer alone', () => {
+  const hosts = ['network/plain-http', 'network/undeclared-host']
+  const scan = (files, manifest) => [...new Set(rulesOf(scanPackage(viewerPackage(files, manifest))))]
+  const entry = { runtime: 'node', main: 'main.mjs' }
+  assert.deepEqual(scan(), [])
+  assert.deepEqual(scan({}, { entry }), [])
+  assert.deepEqual(scan({ 'word/word.js': 'eval("1")\nimport "net"\nconst k = process.env.KEY\n' }), ['dynamic/eval', 'env/undeclared', 'network/raw-socket'])
+  // The same file in a page's directory, run as an MCP server, or loaded by the backend can reach the network.
+  assert.deepEqual(scan({}, { entry, contributes: { fileViewers: [word()], pages: [{ id: 'p', label: 'P', entry: 'word/index.html' }] } }), hosts)
+  assert.deepEqual(scan({}, { contributes: { fileViewers: [word()], mcpServers: [{ name: 'm', main: 'word/word.js' }] } }), hosts)
+  assert.deepEqual(scan({ 'main.mjs': 'import "./x/../word/word.js"\n' }, { entry }), hosts)
+  assert.deepEqual(scan({ 'main.mjs': 'const f = await fetch("https://api.acme.dev/up")\n' }, { entry }), ['network/undeclared-host'])
+})
+
+test('gaining a viewer widens a package that had no code, and the index must list its extensions', () => {
+  const older = (manifest) => packageOf({ 'p.json': palette() }, { ...grants(), ...manifest })
+  const report = scanPackage(viewerPackage({}, { version: '1.1.0' }), { previous: older({ contributes: { palettes: [{ path: 'p.json' }] }, entry: null }) })
+  assert.equal(report.accessWidened, true)
+  assert.equal(scanPackage(viewerPackage({}, { version: '1.1.0' }), { previous: older({}) }).accessWidened, false)
+  const mismatched = (fileExtensions) => scanPackage(viewerPackage(), { indexEntry: { id: 'acme.demo', version: '1.0.0', code: true, contributes: ['fileViewers'], fileExtensions } }).findings.map((f) => f.key)
+  assert.deepEqual(mismatched(['docx']), [])
+  assert.deepEqual(mismatched(undefined), ['index/mismatch|manifest.json|fileExtensions'])
+})
+
 // The tables of the app's own tests, read from the main repository so the two cannot drift silently.
 // Without ANTUMI_REPO the copies below still run.
 const repository = process.env.ANTUMI_REPO
@@ -255,4 +317,12 @@ test('prompt patterns match the app test table in the main repository', { skip: 
   assert.ok(accepted.length >= 10 && refusedAll.length >= 10, 'the tables were not read')
   for (const [pattern] of accepted) assert.equal(promptPatternProblem(pattern), null, `the app accepts ${pattern}`)
   for (const [pattern, named] of refusedAll) assert.ok((promptPatternProblem(pattern) ?? '').includes(named), `the app refuses ${pattern} naming "${named}", this port says ${promptPatternProblem(pattern)}`)
+})
+
+test('a file viewer may not name what gets past its policy', () => {
+  for (const script of ['new RTCPeerConnection()', "self['webkitRTCPeerConnection']", "link.rel = 'preconnect'", "link.rel = 'dns-prefetch'"]) {
+    assert.ok(rulesOf(scanPackage(viewerPackage({ 'word/extra.js': script }))).includes('viewer/network'), script)
+  }
+  assert.ok(rulesOf(scanPackage(viewerPackage({ 'word/index.html': '<link rel="preconnect" href="https://a.example">' }))).includes('viewer/network'))
+  assert.ok(!rulesOf(scanPackage(viewerPackage())).includes('viewer/network'))
 })

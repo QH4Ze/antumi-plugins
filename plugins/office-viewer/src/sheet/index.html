@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Excel</title>
+    <link rel="stylesheet" href="page.css">
+  </head>
+  <body>
+    <main id="stage">
+      <div id="bar">
+        <span id="cell-name"></span>
+        <div id="cell-text" role="region" tabindex="0"></div>
+      </div>
+      <div id="grid" role="grid" tabindex="0" aria-readonly="true"></div>
+      <p id="empty" hidden></p>
+      <p id="limit" role="note" hidden></p>
+      <div id="tabs" role="tablist"></div>
+    </main>
+    <div id="notice" role="status" hidden></div>
+    <script src="page.js"></script>
+  </body>
+</html>

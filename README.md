@@ -1,6 +1,6 @@
 # Antumi Plugins
 
-Antumi 官方插件仓库。按插件身份组织目录，统一开发工具和构建流程，每个插件独立版本、独立 ZIP、独立发布。当前八个插件都是任务来源；SDK 还支持页面、面板、命令、事件、智能体工具、额度等，见[插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+Antumi 官方插件仓库。按插件身份组织目录，统一开发工具和构建流程，每个插件独立版本、独立 ZIP、独立发布。目前有八个任务来源和一个文件预览插件；SDK 还支持页面、面板、命令、事件、智能体工具、额度等，见[插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
 ## 提交你自己的插件
 
@@ -22,6 +22,7 @@ Antumi 官方插件仓库。按插件身份组织目录，统一开发工具和�
 | [TAPD](plugins/tapd/README.md) | antumi-plugin-tapd | antumi.tapd | tapd | tapd-vX.Y.Z |
 | [GitLab](plugins/gitlab/README.md) | antumi-plugin-gitlab | antumi.gitlab | gitlab | gitlab-vX.Y.Z |
 | [CNB](plugins/cnb/README.md) | antumi-plugin-cnb | antumi.cnb | cnb | cnb-vX.Y.Z |
+| [Word 与 Excel 预览](plugins/office-viewer/README.md) | antumi-plugin-office-viewer | antumi.office-viewer | 无 | office-viewer-vX.Y.Z |
 
 ## 开发
 
@@ -56,6 +57,8 @@ npm run build --workspace antumi-plugin-github
 Release 工作流先执行完整检查，再验证标签与目标插件版本一致，只上传目标插件的 ZIP 和该插件的更新日志；带预发布后缀的版本标为 prerelease，不作为正式更新。已有 Release 不覆盖。普通提交与 PR 只验证和上传 CI 产物。合仓不会自动创建 Release。
 
 新增官方插件放在 plugins/<slug>，使用相同脚本，无需增加类型目录。一个插件可以同时声明多种能力。
+
+文件预览（`contributes.fileViewers`）不需要后台。入口写 `word/index.html` 时，构建读取 `src/word/`：`page.ts`、`page.css` 和可选的 `worker.ts` 各打包成同名文件，HTML 和图片原样复制。`package.json` 的 `bundleAlias` 可在打包时替换某个依赖。
 
 ## 导入历史
 

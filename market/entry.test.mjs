@@ -66,6 +66,14 @@ test('carries a shipped icon file as a data URL the index accepts and the scan a
   assert.deepEqual(entryFor(bytes, 'v1.0.0').icon, entry.icon)
 })
 
+test('lists the extensions of a viewers-only package, and no such field for others', () => {
+  const contributes = { fileViewers: [{ id: 'sheet', title: 'Sheet', extensions: ['xlsx', 'xls'], entry: 'sheet/index.html' }] }
+  const { entry } = build(pkg('1.0.0', { contributes, entry: null }, { 'main.mjs': null, 'sheet/index.html': '<p/>', 'sheet/sheet.js': 'export const a = 1\n' }))
+  assert.equal(entry.code, true)
+  assert.deepEqual(entry.fileExtensions, ['xls', 'xlsx'])
+  assert.equal('fileExtensions' in build(pkg()).entry, false)
+})
+
 test('refuses what the market would not list', () => {
   refusal(() => build(pkg('1.0.0', { name: null })), /manifest\.json has no name: the market shows/)
   refusal(() => build(pkg('1.0.0', { description: '  ' })), /has no description:/)
